@@ -1,0 +1,16 @@
+model_display,url,RFR_mean,RFR_cls,MRR@10_mean,MRR@10_cls,NDCG@10_mean,NDCG@10_cls,MAP_mean,MAP_cls
+PaECTER,https://huggingface.co/mpi-inno-comp/paecter,1.2732,1.303,89.38,88.21,81.14,79.51,71.65,70.04
+Pat-SPECTER,https://huggingface.co/mpi-inno-comp/pat_specter,1.4714,1.4034,83.21,85.32,73.97,76.62,64.46,66.92
+BGE-large-en-v1.5,https://huggingface.co/BAAI/bge-large-en-v1.5,1.4888,1.4942,82.97,82.69,73.91,73.22,64.26,63.75
+patembed-large (IN),https://huggingface.co/datalyes/patembed-large,1.4062,1.5276,84.98,81.92,76.84,72.47,67.29,63.04
+patembed-large (MIXED),https://huggingface.co/datalyes/patembed-large,1.4024,1.5378,85.2,81.59,77.17,71.79,67.54,62.44
+E5-large-v2,https://huggingface.co/intfloat/e5-large-v2,1.5478,1.5558,81.46,81.15,71.78,71.07,62.2,61.54
+SPECTER2 (base),https://huggingface.co/allenai/specter2_base,1.598,1.6136,80.24,79.51,68.76,69.81,59.57,60.34
+PatentSBERTa,https://huggingface.co/AI-Growth-Lab/PatentSBERTa,1.6236,1.6398,79.53,78.97,70.08,69.36,60.63,59.87
+SPECTER2 + proximity,https://huggingface.co/allenai/specter2_base,1.645,1.6506,78.92,78.37,67.22,68.47,58.16,59.22
+SPECTER,https://huggingface.co/allenai/specter,1.6544,1.6638,78.43,78.03,67.77,68.65,58.51,59.19
+patembed-large (OUT),https://huggingface.co/datalyes/patembed-large,1.4022,2.0112,85.15,70.09,77.25,61.91,67.59,53.01
+BERT for Patents,https://huggingface.co/anferico/bert-for-patents,1.5322,2.0824,81.89,71.57,71.73,57.96,62.27,50.33
+GTE-large,https://huggingface.co/thenlper/gte-large,1.502,2.2106,82.49,72.02,73.89,53.66,64.37,47.0
+SciBERT-scivocab-uncased,https://huggingface.co/allenai/scibert_scivocab_uncased,1.8844,2.595,73.67,62.76,60.89,49.06,52.36,42.52
+BERT-large-uncased,https://huggingface.co/google-bert/bert-large-uncased,1.8948,2.9854,73.55,59.04,61.85,43.04,53.15,37.92

@@ -1,0 +1,5 @@
+# Stage 2 needs only pandas; the remaining packages are for PATSTAT extraction.
+pandas==2.2.3
+SQLAlchemy>=2.0,<3
+PyMySQL>=1.1,<2
+python-dotenv>=1.0,<2

@@ -216,3 +216,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local PATSTAT data, model downloads and runtime caches.
+data/patent_test/
+pretrained_models/
+logs/
+.cache/
