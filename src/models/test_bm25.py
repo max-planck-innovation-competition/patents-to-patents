@@ -87,7 +87,7 @@ def test(test_data_path: str,
            test_data_type: patent dataset output name
     :return: None
     """
-    OUTPUT_PATH: str = f"{config.Config.OUTPUT_PATH}/{test_data_type}/ranking/bm25/"
+    OUTPUT_PATH: str = f"{config.Config.OUTPUT_PATH}/ranking/bm25/"
     os.makedirs(OUTPUT_PATH, exist_ok=True)
 
     whole_sample_results_file_path = OUTPUT_PATH + 'bm25_whole_sample_results.csv'

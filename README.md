@@ -207,7 +207,7 @@ This submits one job per enabled model entry. Each job runs both CLS and mean po
 
 ## Results
 
-Results are stored under `output/patent/ranking/`, with `cls/`, `mean/` and `bm25/` subfolders. The evaluator writes an aggregate CSV and a per-query CSV for each model and pooling method.
+Results are stored under `output/ranking/`, with `cls/`, `mean/` and `bm25/` subfolders. The evaluator writes an aggregate CSV and a per-query CSV for each model and pooling method.
 
 To generate CSV and LaTeX tables:
 
@@ -215,7 +215,7 @@ To generate CSV and LaTeX tables:
 make tables
 ```
 
-The tables are saved under `output/patent/table/`. They include CLS and mean columns for each metric. BM25 results remain in their separate folder and are not included in the model table, as in the publication benchmark.
+The tables are saved under `output/table/`. They include CLS and mean columns for each metric. BM25 results remain in their separate folder and are not included in the model table, as in the publication benchmark.
 
 ## Source Files
 

@@ -99,7 +99,7 @@ def test_model_with_ranking(model_path: str,
     # concatenate title and abstract
     data_test = load_test_data(test_dataset_path, q_text=q_text, doc_text=doc_text)
 
-    OUTPUT_PATH: str = f"{config.Config.OUTPUT_PATH}/{test_data_type}/ranking/{pooling_mode}"
+    OUTPUT_PATH: str = f"{config.Config.OUTPUT_PATH}/ranking/{pooling_mode}"
 
     result = evaluate_ranking(
         model,

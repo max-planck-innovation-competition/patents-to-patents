@@ -178,7 +178,6 @@ def main():
 
     input_dir = (
         Path(config.Config.OUTPUT_PATH)
-        / test_data_type
         / "ranking"
     )
     cls_result_df = load_pooling_results(input_dir / "cls", "CLS")
@@ -202,7 +201,6 @@ def main():
 
     output_dir = (
         Path(config.Config.OUTPUT_PATH)
-        / test_data_type
         / "table"
     )
     output_dir.mkdir(parents=True, exist_ok=True)
