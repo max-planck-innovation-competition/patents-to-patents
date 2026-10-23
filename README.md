@@ -38,7 +38,7 @@ To add a model, add its entry to `models_config.yaml`, then run `make generate-m
 
 The testset follows the patent sampling procedure in [paecter-data](https://github.com/max-planck-innovation-competition/paecter-data):
 
-- One focal EP A1/A2 publication per DOCDB family, from 1985 through the last completed calendar year by default.
+- One focal EP A1/A2 publication per DOCDB family, from `year_min` through `year_max` in `config.toml`.
 - English titles and abstracts, substituting an English family member when needed.
 - Five positive patent citations in categories X/Y/I/A, with at least one X/Y/I citation. Four X/Y/I and one A are preferred when available.
 - Fifteen easy negatives: patents cited elsewhere, with overlapping CPC sections and a publication year between the query year minus five and the query year.
@@ -68,11 +68,13 @@ cp .env.example .env
 
 Set your MySQL server, port, user and password in `.env`. Use a read-only MySQL account. The scripts do not create, alter or drop database tables.
 
-If `PATSTAT_SCHEMA` is empty, the scripts select the newest accessible database named `patstat_sYY` or `patstat_aYY` (four-digit years also work). Set it explicitly if your server uses another naming scheme, or to keep an edition fixed.
+All other settings are in `config.toml`: the PATSTAT edition, the build and sampling parameters, exclusion files and file paths. The scripts and Makefile take no overrides, so the committed `config.toml` documents how the committed results were produced. Commit changes to it together with new results.
 
-The required tables are TLS201, TLS202, TLS203, TLS211, TLS212, TLS215 and TLS225, with their standard PATSTAT table names. Stage 1 prepares a reusable candidate file for an initial random query pool; the final requested sample count affects only the local second stage.
+Set `patstat_schema` in `config.toml` to the PATSTAT database to read, for example `patstat_s26`. The build stops if it is empty.
 
-The Makefile uses `python` from the active environment, including Conda. If needed, set `PYTHON=/absolute/path/to/python` when running Make.
+The required tables are TLS201, TLS202, TLS203, TLS211, TLS212, TLS215 and TLS225, with their standard PATSTAT table names. Stage 1 prepares a reusable candidate file for an initial random query pool; the final sample count affects only the local second stage.
+
+The Makefile uses `python` from the active environment, including Conda. If needed, set `PYTHON=/absolute/path/to/python` when running Make. This is the only Make variable you need to set.
 
 ## Benchmarking
 
@@ -88,39 +90,34 @@ python -m pip install -r requirements-data.txt
 python data/_01_get_patent_citations.py
 ~~~
 
-By default the builder randomly selects **50,000 potential EP query families
-before looking up citations**, using pool seed 42. Positives and hard negatives
+The builder randomly selects **`query_pool_size` potential EP query families
+before looking up citations**, using `pool_seed`. Positives and hard negatives
 can be patents outside that query sample. Easy-negative candidates are cited
-patents from those query sources plus an independent random sample of 50,000
-EP families drawn from the full eligible-year cohort. This broader easy pool
-is sampled, rather than an exhaustive pool of every cited patent in the cohort.
-The English text, year, CPC and citation-exclusion rules still apply.
+patents from those query sources plus an independent random sample of
+`easy_pool_size` EP families drawn from the full eligible-year cohort. This
+broader easy pool is sampled, rather than an exhaustive pool of every cited
+patent in the cohort. The English text, year, CPC and citation-exclusion rules
+still apply.
 
-The initial 50,000 families are not guaranteed to yield 10,000 eligible queries.
-If necessary, increase the initial pool, for example:
+The initial pool is not guaranteed to yield `query_count` eligible queries. If
+necessary, increase `query_pool_size` and rebuild. Set both pool sizes to 0 to
+process the full cohort.
 
-~~~sh
-python data/_01_get_patent_citations.py --query-pool-size 100000 --easy-pool-size 50000 --pool-seed 42
-~~~
-
-Use --query-pool-size 0 --easy-pool-size 0 to process the full cohort as before.
-The local sampling script and candidate-file structure are unchanged.
-
-The output is **data/patent_test/patent_candidates.pkl**. It contains three
+The output is `candidates_file`. It contains three
 DataFrames: query rows with all positive/hard options and direct-citation
 exclusions; shared easy-negative possibilities with their years/CPC sections;
 and English titles/abstracts indexed by application ID.
 
-The builder filters and deduplicates IDs before joining. Database operations
-are SELECT-only. Requested IDs are passed as a JSON parameter and used inside
-the SELECT via MySQL 8's JSON_TABLE function; this does not create a database
-table. Direct and second-level citation requests contain at most 10,000
+The builder filters and deduplicates IDs before joining. Database operations are
+SELECT-only. Requested IDs are passed as a JSON parameter and used inside the
+SELECT via MySQL 8's JSON_TABLE function; this does not create a database table.
+Direct and second-level citation requests contain at most `citation_batch_size`
 publication IDs each, also respecting the server's packet limit. These small
 requests are buffered before pandas converts their rows, and progress is printed
 after every batch. Indexed application, title and CPC lookups are also batched.
-Family-member and abstract lookups remain bulk reads, with streamed results,
-to avoid repeatedly scanning tables that lack suitable indexes. No personal
-schema, staging table or database write permission is required.
+Family-member and abstract lookups remain bulk reads, with streamed results, to
+avoid repeatedly scanning tables that lack suitable indexes. No personal schema,
+staging table or database write permission is required.
 
 Connection-loss errors are retried up to three times, reconnecting and clearing
 the invalid transaction before each retry. Only the failed query/batch is read
@@ -129,17 +126,8 @@ in memory during the run. Ctrl+C and SQL errors such as invalid syntax or missin
 permissions are not retried. Persistent server/network failures can still stop
 the build. English family membership is filtered before abstract metadata is read.
 
-Optional year/file settings:
-
-~~~sh
-python data/_01_get_patent_citations.py --year-min 1985 --year-max 2025 --mega-file data/patent_test/patent_candidates.pkl
-~~~
-
-To use smaller citation requests on a connection that keeps dropping:
-
-~~~sh
-python data/_01_get_patent_citations.py --citation-batch-size 2000
-~~~
+If the connection keeps dropping, lower `citation_batch_size`, for example to
+2000. This does not change the output.
 
 This is a fresh build each time. Old SQLite files and intermediate CSVs are
 not used. The final file is replaced only after the build succeeds.
@@ -149,43 +137,38 @@ easy-negative table avoids repeating every easy choice for every query.
 **Second, sample locally without MySQL:**
 
 ~~~sh
-python data/_02_sample_test_patents.py --query-count 1000 --seed 42
-python data/_02_sample_test_patents.py --query-count 10000 --seed 42 --output data/patent_test/test_10k.jsonl
+python data/_02_sample_test_patents.py
 ~~~
 
 The sampler needs pandas, the candidate file, and the data scripts. It needs
-neither .env nor a database connection. The default output is
-**data/patent_test/split_test.jsonl**, with one query, five positives and 25
-negatives per line. Query texts and candidates are deduplicated. Changing the
-count or seed never runs the database extraction again.
+neither .env nor a database connection. It writes `test_file` from the
+`[testset]` block, with one query, five positives and 25 negatives per line.
+Query texts and candidates are deduplicated. Changing `query_count` or `seed`
+never runs the database extraction again.
 
-To exclude the original training and validation application IDs:
+To exclude the original training and validation application IDs, list their
+CSV files in `config.toml`:
 
-~~~sh
-python data/_02_sample_test_patents.py --query-count 1000 --exclude-path /path/to/training.csv --exclude-path /path/to/validation.csv
+~~~toml
+[testset]
+exclude_paths = ["/path/to/training.csv", "/path/to/validation.csv"]
 ~~~
 
 These CSVs have headers and numeric application IDs. Exclusions are applied
 to queries and every candidate type; eligibility is rechecked afterward.
 Without these files, the testset is not verified as held out from training.
 
-Make equivalents are **make build-candidates**, **make sample-data
-QUERY_COUNT=10000**, and **make prepare-data** to run both stages. Other
-variables are SEED, YEAR_MIN, YEAR_MAX, CITATION_BATCH_SIZE, QUERY_POOL_SIZE,
-EASY_POOL_SIZE, POOL_SEED, MEGA_FILE, TEST_PATH and EXCLUDE_PATHS. For example,
-use make build-candidates QUERY_POOL_SIZE=100000 or CITATION_BATCH_SIZE=2000.
-There is no third preparation script. Running make with no target shows the
-available commands. make sample-data checks for the candidate file and never
-runs the builder. make prepare-data explicitly runs a fresh build and sampling.
+Make equivalents are **make build-candidates**, **make sample-data** and
+**make prepare-data** to run both stages. There is no third preparation script.
+Running make with no target shows the available commands. make sample-data
+checks for the candidate file and never runs the builder. make prepare-data
+explicitly runs a fresh build and sampling.
 
-To benchmark a different sampled file, pass the same TEST_PATH to local or
-Slurm targets:
-
-~~~sh
-make sample-data QUERY_COUNT=10000 TEST_PATH=data/patent_test/test_10k.jsonl
-make test-patent TEST_PATH=data/patent_test/test_10k.jsonl
-make submit-patent TEST_PATH=data/patent_test/test_10k.jsonl
-~~~
+The benchmark targets read `test_file` from `config.toml` too. To benchmark a
+different sample, change `[testset]` and rerun sampling and benchmarking. Result
+files are named by model only, so a new run replaces the previous results.
+make submit-patent passes the test file to each Slurm job when it is submitted,
+so editing `config.toml` afterward does not affect queued jobs.
 
 Both benchmark readers consume the sampler's UTF-8 JSONL, not the .pkl file.
 Model download, evaluation loops and Slurm Make targets require a Bash shell
@@ -203,7 +186,7 @@ Run:
 make download-pretrained-models
 ```
 
-This downloads the 15 enabled model entries to `pretrained_models/`. Git LFS is needed for the model weights. The SPECTER2 base and proximity entries have separate base-model downloads, as in the publication benchmark. The proximity adapter is downloaded when that model runs.
+This downloads every enabled model entry to `pretrained_models/`. Git LFS is needed for the model weights. The SPECTER2 base and proximity entries have separate base-model downloads, as in the publication benchmark. The proximity adapter is downloaded when that model runs.
 
 ### Step 3: Run tests
 
@@ -220,7 +203,7 @@ make submit-patent PYTHON=/absolute/path/to/python
 squeue --me
 ```
 
-This submits 15 jobs, one per enabled model entry. Each job runs both CLS and mean pooling. BM25 runs on the node where you call Make. Check that all jobs have finished before generating tables. Edit the Slurm resource settings in `jobs/test_model.sh` for your cluster if needed.
+This submits one job per enabled model entry. Each job runs both CLS and mean pooling. BM25 runs on the node where you call Make. Check that all jobs have finished before generating tables. Edit the Slurm resource settings in `jobs/test_model.sh` for your cluster if needed.
 
 ## Results
 

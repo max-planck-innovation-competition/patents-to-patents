@@ -1,12 +1,11 @@
 """Stage 2: read the candidate file and sample a benchmark locally."""
-import argparse
 import json
 import random
 from pathlib import Path
 
 import pandas as pd
 
-from config import MEGA_PATH, TEST_PATH
+from config import CONFIG_PATH, load_settings
 
 
 def sample_test_patents(data, query_count, seed=42, excluded=()):
@@ -64,28 +63,23 @@ def write_test_data(documents, samples, output_path):
         temporary.unlink(missing_ok=True)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--mega-file", type=Path, default=MEGA_PATH)
-    parser.add_argument("--query-count", type=int, default=1000)
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--exclude-path", action="append", default=[])
-    parser.add_argument("--output", type=Path, default=TEST_PATH)
-    args = parser.parse_args()
-    if args.query_count < 1:
-        parser.error("--query-count must be positive")
-    if args.output.resolve() == args.mega_file.resolve():
-        parser.error("--output must differ from --mega-file")
+def main(config_path=CONFIG_PATH):
+    config = load_settings(config_path)
+    settings, candidates_file = config["testset"], config["data"]["candidates_file"]
+    if settings["query_count"] < 1:
+        raise ValueError("config.toml: query_count must be positive")
+    if settings["test_file"].resolve() == candidates_file.resolve():
+        raise ValueError("config.toml: test_file must differ from candidates_file")
     excluded = set()
-    for path in args.exclude_path:
+    for path in settings["exclude_paths"]:
         values = pd.read_csv(path).to_numpy().ravel()
         excluded.update(int(value) for value in values if pd.notna(value))
-    if not args.exclude_path:
+    if not settings["exclude_paths"]:
         print("No training/validation exclusions supplied; this is not a verified held-out testset.")
-    data = pd.read_pickle(args.mega_file)
-    samples = sample_test_patents(data, args.query_count, args.seed, excluded)
-    write_test_data(data["documents"], samples, args.output)
-    print(f"Saved {len(samples):,} queries to {args.output}")
+    data = pd.read_pickle(candidates_file)
+    samples = sample_test_patents(data, settings["query_count"], settings["seed"], excluded)
+    write_test_data(data["documents"], samples, settings["test_file"])
+    print(f"Saved {len(samples):,} queries to {settings['test_file']}")
 
 
 if __name__ == "__main__":

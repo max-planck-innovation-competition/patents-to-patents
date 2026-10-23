@@ -5,19 +5,11 @@ PYTHON ?= python
 DATA_DIR := $(BASE_PATH)/data
 PRETRAINED_DIR := $(BASE_PATH)/pretrained_models
 LOG_DIR := $(BASE_PATH)/logs/test_model
-QUERY_COUNT ?= 1000
-SEED ?= 42
-YEAR_MIN ?= 1985
-YEAR_MAX ?=
-CITATION_BATCH_SIZE ?= 10000
-QUERY_POOL_SIZE ?= 50000
-EASY_POOL_SIZE ?= 50000
-POOL_SEED ?= 42
-EXCLUDE_PATHS ?=
-MEGA_FILE ?= $(DATA_DIR)/patent_test/patent_candidates.pkl
+# Data settings come only from config.toml; command-line values are ignored.
+override MEGA_FILE := $(shell "$(PYTHON)" data/config.py data.candidates_file)
 MODEL ?= specter
 DATASET := patent
-TEST_PATH ?= $(DATA_DIR)/patent_test/split_test.jsonl
+override TEST_PATH := $(shell "$(PYTHON)" data/config.py testset.test_file)
 
 include models.mk
 
@@ -29,7 +21,7 @@ include models.mk
 
 help:
 	@echo "make build-candidates                Build the candidate .pkl using PATSTAT"
-	@echo "make sample-data QUERY_COUNT=1000    Sample JSONL locally from the .pkl"
+	@echo "make sample-data                     Sample JSONL locally from the .pkl"
 	@echo "make prepare-data                   Run both stages, including a fresh build"
 	@echo "make test-patent                     Benchmark the sampled JSONL"
 
@@ -37,18 +29,13 @@ prepare-data: build-candidates
 	$(MAKE) sample-data
 
 build-candidates:
-	"$(PYTHON)" -u data/_01_get_patent_citations.py --mega-file "$(MEGA_FILE)" \
-		--year-min $(YEAR_MIN) $(if $(YEAR_MAX),--year-max $(YEAR_MAX)) \
-		--citation-batch-size $(CITATION_BATCH_SIZE) --query-pool-size $(QUERY_POOL_SIZE) \
-		--easy-pool-size $(EASY_POOL_SIZE) --pool-seed $(POOL_SEED)
+	"$(PYTHON)" -u data/_01_get_patent_citations.py
 
 check-candidates:
 	@"$(PYTHON)" -c "import sys; from pathlib import Path; sys.exit(0 if Path(sys.argv[1]).is_file() else 'Missing candidate file: '+sys.argv[1]+'. Run make build-candidates first.')" "$(MEGA_FILE)"
 
 sample-data: check-candidates
-	"$(PYTHON)" data/_02_sample_test_patents.py --mega-file "$(MEGA_FILE)" \
-		--query-count $(QUERY_COUNT) --seed $(SEED) --output "$(TEST_PATH)" \
-		$(foreach file,$(EXCLUDE_PATHS),--exclude-path "$(file)")
+	"$(PYTHON)" data/_02_sample_test_patents.py
 
 generate-makefile-models:
 	"$(PYTHON)" generate_makefile_models.py

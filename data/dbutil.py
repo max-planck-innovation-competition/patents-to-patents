@@ -65,22 +65,12 @@ def read_sql(query, connection, *, params=None, label="Reading matches", stream=
     return _retry_select(connection, fetch, label)
 
 
-def get_schema(connection):
-    schema = os.getenv("PATSTAT_SCHEMA")
+def get_schema(schema):
+    """Check the configured PATSTAT edition before it is placed in SQL."""
     if not schema:
-        editions = []
-        names = _retry_select(connection, lambda: connection.execute(text(
-            "SELECT schema_name FROM information_schema.schemata")).all(), "Reading PATSTAT editions")
-        for name, in names:
-            match = re.fullmatch(r"patstat_([sa])(\d{2}|\d{4})", name, re.IGNORECASE)
-            if match:
-                year = int(match[2])
-                editions.append((year + 2000 if year < 100 else year, match[1].lower() == "a", name))
-        if not editions:
-            raise ValueError("Set PATSTAT_SCHEMA in .env")
-        schema = max(editions)[2]
+        raise ValueError("Set patstat_schema in config.toml, e.g. patstat_s25")
     if not re.fullmatch(r"[A-Za-z0-9_]+", schema):
-        raise ValueError("PATSTAT_SCHEMA must be a plain database name")
+        raise ValueError("patstat_schema in config.toml must be a plain database name")
     print(f"Using PATSTAT database: {schema}", flush=True)
     return schema
 

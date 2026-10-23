@@ -26,6 +26,31 @@ builder = load("_01_get_patent_citations")
 sampler = load("_02_sample_test_patents")
 
 
+def write_config(directory, schema="test"):
+    """Write a config.toml with absolute paths inside a temporary directory."""
+    directory = Path(directory)
+    candidates, test = (directory / "nested" / "candidates.pkl").as_posix(), (directory / "test.jsonl").as_posix()
+    path = directory / "config.toml"
+    path.write_text(f"""
+[data]
+patstat_schema = "{schema}"
+year_min = 1985
+year_max = 2025
+query_pool_size = 1
+easy_pool_size = 0
+pool_seed = 1
+citation_batch_size = 10000
+candidates_file = "{candidates}"
+
+[testset]
+query_count = 2
+seed = 42
+exclude_paths = []
+test_file = "{test}"
+""", encoding="utf-8")
+    return path, Path(candidates), Path(test)
+
+
 def fixture(return_inputs=False):
     ep = pd.DataFrame([(1, 101, 10, 2020), (2, 102, 20, 2020)],
                       columns=["appln_id", "pat_publn_id", "docdb_family_id", "publn_year"])
@@ -101,19 +126,16 @@ class PreparationTests(unittest.TestCase):
             return mapping, documents[["appln_id", "title"]].copy()
 
         with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "nested" / "candidates.pkl"
-            argv = ["build", "--query-pool-size", "1", "--easy-pool-size", "0",
-                    "--pool-seed", "1", "--mega-file", str(output)]
+            config, output, _ = write_config(directory)
             with contextlib.ExitStack() as stack:
                 stack.enter_context(patch.object(builder, "get_connection", return_value=contextlib.nullcontext(object())))
-                stack.enter_context(patch.object(builder, "get_schema", return_value="test"))
                 stack.enter_context(patch.object(builder, "get_ep_patents", return_value=all_ep))
                 stack.enter_context(patch.object(builder, "read_for_ids", side_effect=read_ids))
                 stack.enter_context(patch.object(builder, "get_english_substitutes", side_effect=english))
-                stack.enter_context(patch.object(sys, "argv", argv))
                 stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-                builder.main()
+                builder.main(config)
             saved = pd.read_pickle(output)
+        self.assertEqual(saved["patstat_schema"], "test")
         self.assertEqual(saved["queries"]["appln_id"].tolist(), [1])
         self.assertTrue(set(range(100, 140)) <= set(saved["easy"]["appln_id"]))
         self.assertEqual(saved["queries"].iloc[0]["xyi"], (10, 11, 12, 13))
@@ -167,14 +189,13 @@ class PreparationTests(unittest.TestCase):
 
     def test_offline_file_round_trip_and_safe_output(self):
         with tempfile.TemporaryDirectory() as directory:
-            mega, output = Path(directory) / "candidates.pkl", Path(directory) / "test.jsonl"
+            config, mega, output = write_config(directory)
+            mega.parent.mkdir()
             pd.to_pickle(fixture(), mega)
             # The local command needs neither .env nor any database helper.
             with patch.dict(sys.modules, {"dbutil": None, "pymysql": None, "sqlalchemy": None}):
-                with patch.object(sys, "argv", ["sample", "--mega-file", str(mega),
-                                                "--query-count", "2", "--output", str(output)]):
-                    with contextlib.redirect_stdout(io.StringIO()):
-                        sampler.main()
+                with contextlib.redirect_stdout(io.StringIO()):
+                    sampler.main(config)
             rows = [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()]
             self.assertEqual(len(rows), 2)
             self.assertEqual(len(rows[0]["pos"]), 5)
@@ -185,6 +206,19 @@ class PreparationTests(unittest.TestCase):
                 sampler.write_test_data(data["documents"], [(999, [10], [200])], output)
             self.assertEqual(output.read_bytes(), original)
             self.assertFalse(output.with_name(output.name + ".tmp").exists())
+
+    def test_config_paths_resolve_from_project_root_and_schema_is_required(self):
+        import config
+        from dbutil import get_schema
+        settings = config.load_settings()
+        self.assertEqual(settings["testset"]["test_file"].parent, config.BASE_PATH / "data" / "patent_test")
+        self.assertTrue(settings["data"]["candidates_file"].is_absolute())
+        with tempfile.TemporaryDirectory() as directory:
+            path, _, _ = write_config(directory, schema="")
+            with self.assertRaisesRegex(ValueError, "config.toml"):
+                builder.main(path)
+        with self.assertRaisesRegex(ValueError, "plain database name"):
+            get_schema("patstat; DROP")
 
     def test_id_queries_are_read_only_and_packet_bounded(self):
         from dbutil import read_for_ids

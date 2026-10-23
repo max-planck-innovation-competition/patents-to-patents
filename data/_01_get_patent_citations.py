@@ -1,12 +1,9 @@
 """Stage 1: filter PATSTAT matches and save one candidate file for local sampling."""
-import argparse
-from datetime import date
-from pathlib import Path
 from random import Random
 
 import pandas as pd
 
-from config import MEGA_PATH
+from config import CONFIG_PATH, load_settings
 from dbutil import get_connection, get_schema, read_for_ids, read_sql
 
 ARTIFICIAL = 900_000_000
@@ -150,34 +147,23 @@ def make_queries(population, easy, hard, cpc, documents):
     return queries[queries["appln_id"].isin(eligible)].sort_values("appln_id")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--year-min", type=int, default=1985)
-    parser.add_argument("--year-max", type=int, default=date.today().year - 1)
-    parser.add_argument("--mega-file", type=Path, default=MEGA_PATH)
-    parser.add_argument("--citation-batch-size", type=int, default=10000,
-                        help="Maximum publication IDs per citation query (default: 10000)")
-    parser.add_argument("--query-pool-size", type=int, default=50000,
-                        help="Random potential query families before citation lookup (0: all; default: 50000)")
-    parser.add_argument("--easy-pool-size", type=int, default=50000,
-                        help="Independent EP family sample supplying easy candidates (0: all; default: 50000)")
-    parser.add_argument("--pool-seed", type=int, default=42,
-                        help="Seed for initial query/easy-source sampling (default: 42)")
-    args = parser.parse_args()
-    if not 1 <= args.year_min <= args.year_max < 9999:
-        parser.error("Require 1 <= year-min <= year-max < 9999")
-    if args.citation_batch_size < 1:
-        parser.error("citation-batch-size must be positive")
-    if args.query_pool_size < 0 or args.easy_pool_size < 0:
-        parser.error("query-pool-size and easy-pool-size must be nonnegative (0 means all)")
+def main(config_path=CONFIG_PATH):
+    settings = load_settings(config_path)["data"]
+    if not 1 <= settings["year_min"] <= settings["year_max"] < 9999:
+        raise ValueError("config.toml: require 1 <= year_min <= year_max < 9999")
+    if settings["citation_batch_size"] < 1:
+        raise ValueError("config.toml: citation_batch_size must be positive")
+    if settings["query_pool_size"] < 0 or settings["easy_pool_size"] < 0:
+        raise ValueError("config.toml: query_pool_size and easy_pool_size must be nonnegative (0 means all)")
+    schema = get_schema(settings["patstat_schema"])
     with get_connection() as connection:
-        schema = get_schema(connection)
         print("Reading EP A1/A2 publications", flush=True)
-        ep = get_ep_patents(connection, schema, args.year_min, args.year_max)
+        ep = get_ep_patents(connection, schema, settings["year_min"], settings["year_max"])
         total_families = len(ep)
-        ep, citation_ids = select_ep_pools(ep, args.query_pool_size, args.easy_pool_size, args.pool_seed)
+        ep, citation_ids = select_ep_pools(ep, settings["query_pool_size"], settings["easy_pool_size"],
+                                           settings["pool_seed"])
         print(f"Selected {len(ep):,}/{total_families:,} potential query families "
-              f"(pool seed {args.pool_seed}); {len(citation_ids):,} citation sources "
+              f"(pool seed {settings['pool_seed']}); {len(citation_ids):,} citation sources "
               "including the independent easy-negative source sample", flush=True)
         direct = read_for_ids(connection, f"""
             SELECT c.pat_publn_id, c.cited_pat_publn_id, p.appln_id AS appln_id_cited,
@@ -191,7 +177,7 @@ def main():
             JOIN {schema}.tls201_appln a ON a.appln_id=p.appln_id
             WHERE c.cited_pat_publn_id>0 AND c.cited_pat_publn_id<{ARTIFICIAL}
             GROUP BY c.pat_publn_id,c.cited_pat_publn_id,p.appln_id,a.docdb_family_id,YEAR(a.earliest_publn_date)
-        """, citation_ids, "Reading direct citations", batch_size=args.citation_batch_size)
+        """, citation_ids, "Reading direct citations", batch_size=settings["citation_batch_size"])
         # Cheap early rejection; recheck after substitution and deduplication.
         positives = direct[direct["XYI"].eq(1) | direct["A"].eq(1)]
         counts = positives.groupby("pat_publn_id").agg(n=("appln_id_cited", "nunique"), xyi=("XYI", "max"))
@@ -206,7 +192,7 @@ def main():
             JOIN {schema}.tls211_pat_publn p ON p.pat_publn_id=c.cited_pat_publn_id
             WHERE c.cited_pat_publn_id>0 AND c.cited_pat_publn_id<{ARTIFICIAL}
         """, direct.loc[direct["pat_publn_id"].isin(ep["pat_publn_id"]), "cited_pat_publn_id"],
-           "Reading second-level citations", batch_size=args.citation_batch_size)
+           "Reading second-level citations", batch_size=settings["citation_batch_size"])
         source_ids = set(ep["appln_id"]) | set(direct["appln_id_cited"]) | set(indirect["appln_id_indirect"])
         english, titles = get_english_substitutes(connection, schema, source_ids)
         population, easy, hard = prepare_matches(ep, direct, indirect, english)
@@ -216,7 +202,7 @@ def main():
         """, set(population["docdb_family_id"]) | set(easy["docdb_family_id"]),
            "Reading CPC sections", batch_size=50000)
         cpc = cpc.dropna().drop_duplicates()
-        easy = easy[easy["earliest_publn_year"].between(args.year_min - 5, args.year_max)].merge(cpc, on="docdb_family_id")
+        easy = easy[easy["earliest_publn_year"].between(settings["year_min"] - 5, settings["year_max"])].merge(cpc, on="docdb_family_id")
         easy = easy[["appln_id", "earliest_publn_year", "cpc"]].drop_duplicates()
         ids = set(population["appln_id"]) | set(easy["appln_id"]) | set(hard["appln_id_indirect"])
         ids |= set(population.loc[population["XYI"].eq(1) | population["A"].eq(1), "appln_id_cited"])
@@ -237,12 +223,13 @@ def main():
     easy["earliest_publn_year"] = easy["earliest_publn_year"].astype("int16")
     easy["cpc"] = easy["cpc"].astype("category")
     data = {"queries": queries, "easy": easy, "documents": documents, "patstat_schema": schema}
-    args.mega_file.parent.mkdir(parents=True, exist_ok=True)
-    temporary = args.mega_file.with_name(args.mega_file.name + ".tmp")
+    output = settings["candidates_file"]
+    output.parent.mkdir(parents=True, exist_ok=True)
+    temporary = output.with_name(output.name + ".tmp")
     pd.to_pickle(data, temporary)
-    temporary.replace(args.mega_file)
-    print(f"Saved {len(queries):,} eligible queries and {len(documents):,} documents to {args.mega_file}")
-    print("If you need more eligible queries, rebuild with a larger --query-pool-size. "
+    temporary.replace(output)
+    print(f"Saved {len(queries):,} eligible queries and {len(documents):,} documents to {output}")
+    print("If you need more eligible queries, raise query_pool_size in config.toml and rebuild. "
           "The initial pool size is before eligibility filtering.", flush=True)
 
 
