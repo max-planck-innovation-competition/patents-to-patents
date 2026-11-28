@@ -203,7 +203,7 @@ make submit-patent PYTHON=/absolute/path/to/python
 squeue --me
 ```
 
-This submits one job per enabled model entry. Each job runs both CLS and mean pooling. BM25 runs on the node where you call Make. Check that all jobs have finished before generating tables. Edit the Slurm resource settings in `jobs/test_model.sh` for your cluster if needed.
+This submits one CPU job for BM25 and one GPU job per enabled model entry. Each model job runs both CLS and mean pooling. Check that all jobs have finished before generating tables. Edit the Slurm resource settings in `jobs/test_model.sh` and `jobs/test_bm25.sh` for your cluster if needed.
 
 ## Results
 

@@ -86,11 +86,13 @@ test-dataset: check-data check-models
 test-patent:
 	@$(MAKE) test-dataset
 
-# Slurm alternative: BM25 runs now, then one GPU job per transformer model.
+# Slurm alternative: one CPU job for BM25, one GPU job per transformer model.
 submit-dataset: check-data check-models
 	@command -v sbatch >/dev/null || { echo "sbatch is not available"; exit 1; }
-	@$(MAKE) test-bm25
 	@mkdir -p "$(LOG_DIR)"
+	sbatch --job-name="test-bm25-$(DATASET)" \
+		--output="$(LOG_DIR)/test-bm25-$(DATASET)_%j.out" \
+		jobs/test_bm25.sh "$(DATASET)" "$(TEST_PATH)" "$(PYTHON)"
 	@set -e; for model in $(MODELS); do \
 		sbatch --job-name="test-$$model-$(DATASET)" \
 			--output="$(LOG_DIR)/test-$$model-$(DATASET)_%j.out" \
