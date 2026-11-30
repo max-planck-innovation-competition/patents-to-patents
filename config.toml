@@ -15,5 +15,8 @@ citation_batch_size = 10000
 query_count = 5000
 seed = 42
 # CSVs of training/validation application IDs to exclude from the testset.
-exclude_paths = []
+exclude_paths = [
+    "data/exclusions/training.csv",
+    "data/exclusions/validation.csv",
+]
 test_file = "data/patent_test/split_test.jsonl"

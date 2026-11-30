@@ -219,6 +219,8 @@ __marimo__/
 
 # Local PATSTAT data, model downloads and runtime caches.
 data/patent_test/
+data/exclusions/
 pretrained_models/
 logs/
 .cache/
+extras/

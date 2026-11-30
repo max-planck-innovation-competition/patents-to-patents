@@ -178,6 +178,34 @@ class PreparationTests(unittest.TestCase):
         self.assertIn(small[0], large)
         self.assertEqual(large, sampler.sample_test_patents(data, 2, seed=4))
 
+    def test_duplicate_text_cases_are_rejected(self):
+        for first, second in [(10, 11), (11, 200), (200, 201), (1, 11), (1, 200)]:
+            with self.subTest(first=first, second=second):
+                data = fixture()
+                data["queries"] = data["queries"][data["queries"]["appln_id"].eq(1)].copy()
+                data["queries"]["hard"] = [tuple(range(200, 210))]
+                data["documents"].loc[second] = [
+                    "  " + value.upper().replace(" ", "\t") + "  "
+                    for value in data["documents"].loc[first]
+                ]
+                with self.assertRaisesRegex(ValueError, "only 0"):
+                    sampler.sample_test_patents(data, 1)
+        self.assertEqual(sampler.text_key("ＴＩＴＬＥ 1", "ＡＢＳＴＲＡＣＴ 1"),
+                         sampler.text_key("Title 1", "Abstract 1"))
+
+    def test_skips_duplicate_case_and_keeps_sampling(self):
+        data = fixture()
+        self.assertEqual(sampler.sample_test_patents(data, 1, seed=42)[0][0], 2)
+        data["documents"].loc[21] = data["documents"].loc[20]
+        selected = sampler.sample_test_patents(data, 1, seed=42)
+        self.assertEqual([qid for qid, _, _ in selected], [1])
+        self.assertEqual((len(selected[0][1]), len(selected[0][2])), (5, 25))
+
+    def test_same_title_with_different_abstract_is_allowed(self):
+        data = fixture()
+        data["documents"]["title"] = "Same title"
+        self.assertEqual(len(sampler.sample_test_patents(data, 2)), 2)
+
     def test_duplicate_texts_and_insufficient_easy_candidates(self):
         data = fixture()
         data["documents"].loc[2] = data["documents"].loc[1]

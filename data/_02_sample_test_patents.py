@@ -1,11 +1,18 @@
 """Stage 2: read the candidate file and sample a benchmark locally."""
 import json
 import random
+import unicodedata
 from pathlib import Path
 
 import pandas as pd
 
 from config import CONFIG_PATH, load_settings
+
+
+def text_key(title, abstract):
+    title = " ".join(unicodedata.normalize("NFKC", title).casefold().split())
+    abstract = " ".join(unicodedata.normalize("NFKC", abstract).casefold().split())
+    return title, abstract
 
 
 def sample_test_patents(data, query_count, seed=42, excluded=()):
@@ -23,7 +30,7 @@ def sample_test_patents(data, query_count, seed=42, excluded=()):
         if not xyi or len(xyi) + len(background) < 5 or len(hard) < 10:
             continue
         title, abstract = documents.loc[row.appln_id, ["title", "abstract"]]
-        query_text = title + " " + abstract
+        query_text = text_key(title, abstract)
         if query_text in seen_texts:
             continue
         # Queries with the same year/CPC sections share one easy-negative pool.
@@ -41,6 +48,12 @@ def sample_test_patents(data, query_count, seed=42, excluded=()):
         n_xyi = min(len(xyi), 4 if background else 5)
         positives = rng.sample(xyi, n_xyi) + rng.sample(background, 5 - n_xyi)
         negatives = easy_choices + rng.sample(hard, 10)
+        document_ids = [row.appln_id, *positives, *negatives]
+        texts = [text_key(title, abstract) for title, abstract in
+                 documents.loc[document_ids, ["title", "abstract"]].itertuples(index=False, name=None)]
+        # Skip the whole case if the query or any candidates have the same text.
+        if len(set(texts)) != len(texts):
+            continue
         samples.append((int(row.appln_id), positives, negatives))
         seen_texts.add(query_text)
         if len(samples) == query_count:

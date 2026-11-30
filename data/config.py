@@ -4,7 +4,6 @@ import tomllib
 from pathlib import Path
 
 
-# Adapted from paecter-data/config.py; no Windows drives or import-time writes.
 BASE_PATH = Path(__file__).resolve().parent.parent
 CONFIG_PATH = BASE_PATH / "config.toml"
 
