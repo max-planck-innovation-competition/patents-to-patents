@@ -89,7 +89,7 @@ There are no persistent caches or checkpoints.
 
 ~~~sh
 python -m pip install -r requirements-data.txt
-python data/_01_get_patent_citations.py
+python _01_get_patent_citations.py
 ~~~
 
 The builder randomly selects **`query_pool_size` potential EP query families
@@ -158,10 +158,10 @@ easy-negative table avoids repeating every easy choice for every query.
 **Second, sample locally without MySQL:**
 
 ~~~sh
-python data/_02_sample_test_patents.py
+python _02_sample_test_patents.py
 ~~~
 
-The sampler needs pandas, the candidate file, and the data scripts. It needs
+The sampler needs pandas, the candidate file, and the preparation scripts. It needs
 neither .env nor a database connection. It writes `test_file` from the
 `[testset]` block, with one query, five positives and 25 negatives per line.
 Each document has `docdb_family_id`, `publication_number` (the earliest
@@ -239,6 +239,6 @@ The benchmark files come from [cross-corpus_testing](https://github.com/max-plan
 - `Makefile` keeps the download, local evaluation, Slurm and table commands. Patent preparation replaces the Hugging Face dataset commands.
 - The two preparation scripts adapt EP selection, English substitution, citation sampling and text deduplication from `paecter-data`.
   Documents are identified by DOCDB family instead of application ID.
-- `data/dbutil.py` provides the PATSTAT connection and read-only filtered-ID joins.
+- `dbutil.py` provides the PATSTAT connection and read-only filtered-ID joins.
 
 The preparation scripts no longer need Stata, Windows data paths, a fixed 2023 PATSTAT database or generation of the full training set. Sampling corrections are commented where they occur. The benchmark metrics and pooling logic are unchanged.

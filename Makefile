@@ -6,10 +6,10 @@ DATA_DIR := $(BASE_PATH)/data
 PRETRAINED_DIR := $(BASE_PATH)/pretrained_models
 LOG_DIR := $(BASE_PATH)/logs/test_model
 # Data settings come only from config.toml; command-line values are ignored.
-override MEGA_FILE := $(shell "$(PYTHON)" data/config.py data.candidates_file)
+override MEGA_FILE := $(shell "$(PYTHON)" config.py data.candidates_file)
 MODEL ?= specter
 DATASET := patent
-override TEST_PATH := $(shell "$(PYTHON)" data/config.py testset.test_file)
+override TEST_PATH := $(shell "$(PYTHON)" config.py testset.test_file)
 
 include models.mk
 
@@ -29,13 +29,13 @@ prepare-data: build-candidates
 	$(MAKE) sample-data
 
 build-candidates:
-	"$(PYTHON)" -u data/_01_get_patent_citations.py
+	"$(PYTHON)" -u _01_get_patent_citations.py
 
 check-candidates:
 	@"$(PYTHON)" -c "import sys; from pathlib import Path; sys.exit(0 if Path(sys.argv[1]).is_file() else 'Missing candidate file: '+sys.argv[1]+'. Run make build-candidates first.')" "$(MEGA_FILE)"
 
 sample-data: check-candidates
-	"$(PYTHON)" data/_02_sample_test_patents.py
+	"$(PYTHON)" _02_sample_test_patents.py
 
 generate-makefile-models:
 	"$(PYTHON)" generate_makefile_models.py

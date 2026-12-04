@@ -4,7 +4,7 @@ import tomllib
 from pathlib import Path
 
 
-BASE_PATH = Path(__file__).resolve().parent.parent
+BASE_PATH = Path(__file__).resolve().parent
 CONFIG_PATH = BASE_PATH / "config.toml"
 CANDIDATE_FORMAT = 2
 
@@ -21,6 +21,6 @@ def load_settings(path=CONFIG_PATH):
 
 
 if __name__ == "__main__":
-    # The Makefile reads paths this way, e.g. python data/config.py testset.test_file
+    # The Makefile reads paths this way, e.g. python config.py testset.test_file
     section, key = sys.argv[1].split(".")
     print(Path(load_settings()[section][key]).as_posix())

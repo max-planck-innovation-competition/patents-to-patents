@@ -13,7 +13,7 @@ import pymysql
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import OperationalError
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "data"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import dbutil
 
 
