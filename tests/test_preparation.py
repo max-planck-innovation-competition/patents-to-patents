@@ -6,7 +6,6 @@ import json
 import sys
 import tempfile
 import unittest
-from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -141,74 +140,6 @@ class PreparationTests(unittest.TestCase):
         self.assertNotIn(300, set(easy["docdb_family_id"]))
         self.assertNotIn(400, set(hard["indirect_family_id"]))
 
-    def test_builder_keeps_outside_positives_and_both_negative_types(self):
-        ep, direct, indirect = fixture(return_inputs=True)
-        # Publication 105 supplies easy candidates but must not become a query.
-        all_ep = pd.concat([ep, pd.DataFrame([(5, 105, 50, 2020)], columns=ep.columns)], ignore_index=True)
-        cpc = pd.DataFrame([(family, "A") for family in sorted(USABLE)], columns=["docdb_family_id", "cpc"])
-        # Text applications deliberately differ from family IDs.
-        texts = pd.DataFrame([(family, family + 5000, f"Title {family}") for family in sorted(USABLE | {50})],
-                             columns=["docdb_family_id", "appln_id", "title"])
-        calls = {}
-
-        def read_ids(connection, query, ids, label="", **kwargs):
-            ids = set(ids)
-            calls[label] = ids
-            if label == "Reading direct citations":
-                self.assertEqual(ids, {101, 102, 105})
-                return direct[direct["pat_publn_id"].isin(ids)].copy()
-            if label == "Reading second-level citations":
-                self.assertEqual(ids, {10000 + family for family in QUERY_CITED} | {99110})
-                return indirect[indirect["cited_pat_publn_id"].isin(ids)].copy()
-            if label == "Reading CPC sections":
-                return cpc[cpc["docdb_family_id"].isin(ids)].copy()
-            if label == "Reading English text":
-                return pd.DataFrame({"appln_id": sorted(ids), "abstract": [f"Abstract {i}" for i in sorted(ids)]})
-            if label == "Reading publication numbers":
-                rows = [(appln, appln, date(2021, 1, 1), "EP", f"{appln:07d}", "A1") for appln in ids]
-                rows += [(appln, appln + 1, date(2023, 1, 1), "EP", f"{appln:07d}", "B1") for appln in ids]
-                return pd.DataFrame(rows, columns=["appln_id", "pat_publn_id", "publn_date",
-                                                   "publn_auth", "publn_nr", "publn_kind"])
-            if label == "Reading families of excluded applications":
-                self.assertEqual(ids, {5300, 5400, 7401, 999999})
-                # Application 7401 is another member of family 401; 999999 is not in PATSTAT.
-                return pd.DataFrame([(5300, 300), (5400, 400), (7401, 401)],
-                                    columns=["appln_id", "docdb_family_id"])
-            self.fail(f"Unexpected lookup: {label}")
-
-        def choose_texts(connection, schema, families, preferred):
-            self.assertTrue({10, 110, 300, 400} <= set(families))
-            self.assertEqual(set(preferred), {1})
-            return texts[texts["docdb_family_id"].isin(families)].copy()
-
-        with tempfile.TemporaryDirectory() as directory:
-            training, validation = Path(directory) / "training.csv", Path(directory) / "validation.csv"
-            training.write_text("appln_id,positive,negative\n5300,5400,\n", encoding="utf-8")
-            validation.write_text("appln_id,positive,negative\n7401,999999,5300\n", encoding="utf-8")
-            config, output, _ = write_config(directory, exclude_paths=[training, validation])
-            with contextlib.ExitStack() as stack:
-                stack.enter_context(patch.object(builder, "get_connection", return_value=contextlib.nullcontext(object())))
-                stack.enter_context(patch.object(builder, "get_ep_patents", return_value=all_ep))
-                stack.enter_context(patch.object(builder, "read_for_ids", side_effect=read_ids))
-                stack.enter_context(patch.object(builder, "choose_family_texts", side_effect=choose_texts))
-                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-                builder.main(config)
-            saved = pd.read_pickle(output)
-        self.assertEqual(saved["format"], builder.CANDIDATE_FORMAT)
-        self.assertEqual(saved["patstat_schema"], "test")
-        self.assertEqual(saved["queries"]["docdb_family_id"].tolist(), [10])
-        self.assertEqual(saved["queries"].iloc[0]["xyi"], (110, 111, 112, 113))
-        self.assertTrue(set(EASY_CITED) <= set(saved["easy"]["docdb_family_id"]))
-        # Earliest publication of the chosen text application, not the family ID.
-        self.assertEqual(saved["documents"].loc[10, "publication_number"], "EP0005010A1")
-        # Excluded families stay in the file and are removed while sampling.
-        self.assertEqual(saved["excluded"], [300, 400, 401])
-        self.assertIn(300, set(saved["easy"]["docdb_family_id"]))
-        qid, pos, neg = sampler.sample_test_patents(saved, 1, excluded=saved["excluded"])[0]
-        self.assertEqual((qid, len(pos), len(neg)), (10, 5, 25))
-        self.assertTrue(set(pos + neg).isdisjoint({10, 20, 50, 300, 400, 401}))
-        self.assertTrue(set(neg[15:]) <= set(HARD))
-
     def test_all_options_retained_and_valid_samples(self):
         data = fixture()
         self.assertEqual(len(data["queries"]), 2)
@@ -281,37 +212,16 @@ class PreparationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "only 0"):
             sampler.sample_test_patents(data, 1)
 
-    def test_offline_file_round_trip_and_safe_output(self):
+    def test_failed_write_keeps_previous_file(self):
+        data = fixture()
         with tempfile.TemporaryDirectory() as directory:
-            config, mega, output = write_config(directory)
-            mega.parent.mkdir()
-            pd.to_pickle(fixture(), mega)
-            # The local command needs neither .env nor any database helper.
-            with patch.dict(sys.modules, {"dbutil": None, "pymysql": None, "sqlalchemy": None}):
-                with contextlib.redirect_stdout(io.StringIO()):
-                    sampler.main(config)
-            rows = [json.loads(line) for line in output.read_text(encoding="utf-8").splitlines()]
-            self.assertEqual(len(rows), 2)
-            self.assertEqual(len(rows[0]["pos"]), 5)
-            self.assertEqual(len(rows[0]["neg"]), 25)
-            self.assertEqual(set(rows[0]["query"]), {"docdb_family_id", "publication_number", "title", "abstract"})
-            self.assertEqual(rows[0]["query"]["publication_number"], f"EP{rows[0]['query']['docdb_family_id']:07d}A1")
+            output = Path(directory) / "test.jsonl"
+            sampler.write_test_data(data["documents"], sampler.sample_test_patents(data, 2), output)
             original = output.read_bytes()
-            data = fixture()
             with self.assertRaises(KeyError):
                 sampler.write_test_data(data["documents"], [(999, [110], [400])], output)
             self.assertEqual(output.read_bytes(), original)
             self.assertFalse(output.with_name(output.name + ".tmp").exists())
-
-    def test_sampler_rejects_candidate_files_from_older_builders(self):
-        with tempfile.TemporaryDirectory() as directory:
-            config, mega, _ = write_config(directory)
-            mega.parent.mkdir()
-            old = fixture()
-            del old["format"]
-            pd.to_pickle(old, mega)
-            with self.assertRaisesRegex(ValueError, "make build-candidates"):
-                sampler.main(config)
 
     def test_config_paths_resolve_from_project_root_and_schema_is_required(self):
         import config

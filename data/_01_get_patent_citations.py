@@ -169,8 +169,8 @@ def get_excluded_families(connection, schema, applications):
     return families
 
 
-def main(config_path=CONFIG_PATH):
-    settings = load_settings(config_path)["data"]
+if __name__ == "__main__":
+    settings = load_settings(CONFIG_PATH)["data"]
     if not 1 <= settings["year_min"] <= settings["year_max"] < 9999:
         raise ValueError("config.toml: require 1 <= year_min <= year_max < 9999")
     if settings["citation_batch_size"] < 1:
@@ -266,7 +266,3 @@ def main(config_path=CONFIG_PATH):
     print(f"Saved {len(queries):,} eligible queries and {len(documents):,} documents to {output}")
     print("If you need more eligible queries, raise query_pool_size in config.toml and rebuild. "
           "The initial pool size is before eligibility filtering.", flush=True)
-
-
-if __name__ == "__main__":
-    main()

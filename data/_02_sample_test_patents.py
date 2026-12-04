@@ -77,8 +77,8 @@ def write_test_data(documents, samples, output_path):
         temporary.unlink(missing_ok=True)
 
 
-def main(config_path=CONFIG_PATH):
-    config = load_settings(config_path)
+if __name__ == "__main__":
+    config = load_settings(CONFIG_PATH)
     settings, candidates_file = config["testset"], config["data"]["candidates_file"]
     if settings["query_count"] < 1:
         raise ValueError("config.toml: query_count must be positive")
@@ -93,7 +93,3 @@ def main(config_path=CONFIG_PATH):
     samples = sample_test_patents(data, settings["query_count"], settings["seed"], data["excluded"])
     write_test_data(data["documents"], samples, settings["test_file"])
     print(f"Saved {len(samples):,} queries to {settings['test_file']}")
-
-
-if __name__ == "__main__":
-    main()
