@@ -3,9 +3,11 @@
 from random import Random
 
 import pandas as pd
+from dotenv import dotenv_values
+from sqlalchemy import URL, create_engine
 
-from config import CANDIDATE_FORMAT, CONFIG_PATH, load_settings
-from dbutil import get_connection, read_for_ids, read_sql
+from config import BASE_PATH, CANDIDATE_FORMAT, CONFIG_PATH, load_settings
+from dbutil import read_for_ids, read_sql
 
 ARTIFICIAL = 900_000_000
 AUTHORITY_ORDER = ["EP", "WO", "US", "GB", "CA", "AU", "DE", "CN", "TW", "KR", "FR", "JP"]
@@ -180,7 +182,13 @@ if __name__ == "__main__":
     schema = settings["patstat_schema"]
     print(f"Using PATSTAT database: {schema}", flush=True)
     excluded_applications = read_excluded_applications(settings["exclude_paths"])
-    with get_connection() as connection:
+    credentials = dotenv_values(BASE_PATH / ".env")
+    url = URL.create("mysql+pymysql", username=credentials["MYSQL_USER"],
+                     password=credentials["MYSQL_PASSWORD"], host=credentials["MYSQL_HOST"],
+                     port=int(credentials["MYSQL_PORT"]))
+    engine = create_engine(url, connect_args={"connect_timeout": 15},
+                           isolation_level="AUTOCOMMIT", pool_pre_ping=True)
+    with engine.connect() as connection:
         excluded = get_excluded_families(connection, schema, excluded_applications)
         print("Reading EP A1/A2 publications", flush=True)
         ep = get_ep_patents(connection, schema, settings["year_min"], settings["year_max"])

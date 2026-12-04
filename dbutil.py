@@ -1,25 +1,12 @@
-"""Read-only PATSTAT connections and filtered-ID joins."""
+"""Read-only PATSTAT queries and filtered-ID joins."""
 import json
-import os
 import re
 from contextlib import suppress
 from time import perf_counter, sleep
 
 import pandas as pd
-from dotenv import load_dotenv
-from sqlalchemy import URL, create_engine, text
+from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
-
-from config import BASE_PATH
-
-
-def get_connection():
-    load_dotenv(BASE_PATH / ".env")
-    url = URL.create("mysql+pymysql", username=os.environ["MYSQL_USER"],
-                     password=os.getenv("MYSQL_PASSWORD", ""), host=os.environ["MYSQL_HOST"],
-                     port=int(os.getenv("MYSQL_PORT", "3306")))
-    return create_engine(url, connect_args={"connect_timeout": 15},
-                         isolation_level="AUTOCOMMIT", pool_pre_ping=True).connect()
 
 
 def _retry_select(connection, operation, label):
