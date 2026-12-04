@@ -1,9 +1,10 @@
 """Stage 1: filter PATSTAT matches and save one candidate file for local sampling."""
+
 from random import Random
 
 import pandas as pd
 
-from config import CONFIG_PATH, load_settings
+from config import CANDIDATE_FORMAT, CONFIG_PATH, load_settings
 from dbutil import get_connection, get_schema, read_for_ids, read_sql
 
 ARTIFICIAL = 900_000_000
@@ -42,95 +43,83 @@ def select_ep_pools(ep, query_pool_size=50000, easy_pool_size=50000, seed=42):
     return queries, citation_ids
 
 
-def get_english_substitutes(connection, schema, application_ids):
-    """Filter family membership first, then read abstract metadata in one join."""
-    sources = read_for_ids(connection, f"""
-        SELECT a.appln_id, a.docdb_family_id, a.appln_auth
-        FROM {{ids}} r JOIN {schema}.tls201_appln a ON a.appln_id=r.id
-    """, application_ids, "Reading source applications", batch_size=50000)
+def choose_family_texts(connection, schema, families, preferred=()):
+    """Choose one English title/abstract source application per DOCDB family."""
     members = read_for_ids(connection, f"""
         SELECT a.appln_id, a.docdb_family_id, a.appln_auth
         FROM {{ids}} r JOIN {schema}.tls201_appln a ON a.docdb_family_id=r.id
-    """, sources["docdb_family_id"], "Reading family members")
+    """, families, "Reading family members")
     abstracts = read_for_ids(connection, f"""
-        SELECT b.appln_id, b.appln_abstract_lg AS abstract_lg
+        SELECT b.appln_id
         FROM {{ids}} r JOIN {schema}.tls203_appln_abstr b ON b.appln_id=r.id
-        WHERE TRIM(b.appln_abstract)<>''
-    """, set(sources["appln_id"]) | set(members["appln_id"]), "Reading abstract availability")
-    abstracts = abstracts.drop_duplicates("appln_id")
-    sources = sources.merge(abstracts, on="appln_id")
-    english = members.merge(abstracts[abstracts["abstract_lg"].eq("en")], on="appln_id")
+        WHERE b.appln_abstract_lg='en' AND TRIM(b.appln_abstract)<>''
+    """, members["appln_id"], "Reading English abstract availability")
+    english = members[members["appln_id"].isin(set(abstracts["appln_id"]))].copy()
     english["priority"] = english["appln_auth"].map(
         {authority: i for i, authority in enumerate(AUTHORITY_ORDER)}).fillna(len(AUTHORITY_ORDER))
+    english.loc[english["appln_id"].isin(set(preferred)), "priority"] = -1
     best = english.sort_values(["priority", "appln_id"]).drop_duplicates("docdb_family_id")
-    substitutes = sources["docdb_family_id"].map(best.set_index("docdb_family_id")["appln_id"])
-    own = sources["abstract_lg"].eq("en") & sources["appln_auth"].isin(["EP", "WO", "US"])
-    substitutes = substitutes.where(~own, sources["appln_id"])
     # Keep the established preference: select the abstract, then check its title.
     titles = read_for_ids(connection, f"""
         SELECT t.appln_id, t.appln_title AS title
         FROM {{ids}} r JOIN {schema}.tls202_appln_title t ON t.appln_id=r.id
         WHERE t.appln_title_lg='en' AND TRIM(t.appln_title)<>''
-    """, substitutes.dropna(), "Reading chosen English titles", batch_size=50000).drop_duplicates("appln_id")
+    """, best["appln_id"], "Reading chosen English titles", batch_size=50000).drop_duplicates("appln_id")
     titles = titles[titles["title"].str.strip().ne("")]
-    usable = substitutes.isin(titles["appln_id"])
-    mapping = dict(zip(sources.loc[usable, "appln_id"], substitutes[usable].astype("int64")))
-    return mapping, titles
+    return best.merge(titles, on="appln_id")[["docdb_family_id", "appln_id", "title"]]
 
 
-def prepare_matches(ep, direct, indirect, english):
+def prepare_matches(ep, direct, indirect, usable):
+    """Link query families to cited and second-level families that are usable as candidates."""
+    usable = set(usable)
     population = ep.merge(direct, on="pat_publn_id")
-    population["appln_id"] = population["appln_id"].map(english)
-    population["appln_id_cited"] = population["appln_id_cited"].map(english)
-    population = population.dropna(subset=["appln_id", "appln_id_cited"])
-    population[["appln_id", "appln_id_cited"]] = population[["appln_id", "appln_id_cited"]].astype("int64")
-    population = population[population["appln_id"].ne(population["appln_id_cited"])]
-    flags = population.groupby(["appln_id", "appln_id_cited"])[["XYI", "A"]].max().reset_index()
-    population = population[["appln_id", "docdb_family_id", "publn_year"]].drop_duplicates().merge(flags, on="appln_id")
+    mask = (population["docdb_family_id"].isin(usable)
+            & population["cited_family_id"].isin(usable)
+            & population["docdb_family_id"].ne(population["cited_family_id"]))
+    population = population[mask]
+    # Deduplicate families
+    keys = ["docdb_family_id", "publn_year", "cited_family_id"]
+    population = population.groupby(keys)[["XYI", "A"]].max().reset_index()
     population.loc[population["XYI"].eq(1), "A"] = 0
 
-    easy = direct[["appln_id_cited", "cited_family_id", "earliest_publn_year"]].drop_duplicates().copy()
-    easy["appln_id"] = easy["appln_id_cited"].map(english)
-    easy = easy.dropna(subset=["appln_id", "earliest_publn_year"]).rename(columns={"cited_family_id": "docdb_family_id"})
-    easy["appln_id"] = easy["appln_id"].astype("int64")
-    easy = easy[["appln_id", "docdb_family_id", "earliest_publn_year"]].drop_duplicates()
+    # Get earliest publication year
+    easy = direct[direct["cited_family_id"].isin(usable)].groupby("cited_family_id")["earliest_publn_year"].min()
+    easy = easy.dropna().rename_axis("docdb_family_id").reset_index()
 
-    # Filter and deduplicate both sides before the potentially large hard-negative join.
+    # Filter and deduplicate
     positives = population[population["XYI"].eq(1) | population["A"].eq(1)]
-    counts = positives.groupby("appln_id")["XYI"].agg(["size", "sum"])
+    counts = positives.groupby("docdb_family_id")["XYI"].agg(["size", "sum"])
     eligible = counts.index[(counts["size"] >= 5) & (counts["sum"] > 0)]
-    population = population[population["appln_id"].isin(eligible)]
-    links = ep[["appln_id", "pat_publn_id"]].copy()
-    links["appln_id"] = links["appln_id"].map(english)
-    links = links[links["appln_id"].isin(eligible)].merge(
-        direct[["pat_publn_id", "cited_pat_publn_id"]].drop_duplicates(), on="pat_publn_id")
-    indirect = indirect.copy()
-    indirect["appln_id_indirect"] = indirect["appln_id_indirect"].map(english)
-    indirect = indirect.dropna(subset=["appln_id_indirect"]).drop_duplicates()
+    population = population[population["docdb_family_id"].isin(eligible)]
+    links = (ep.loc[ep["docdb_family_id"].isin(eligible), ["docdb_family_id", "pat_publn_id"]]
+               .merge( direct[["pat_publn_id", "cited_pat_publn_id"]].drop_duplicates(), on="pat_publn_id"))
+    indirect = indirect[indirect["indirect_family_id"].isin(usable)]
     hard = links.merge(indirect, on="cited_pat_publn_id")
-    hard = hard[["appln_id", "appln_id_indirect"]].astype("int64").drop_duplicates()
-    blocked = population[["appln_id", "appln_id_cited"]].rename(columns={"appln_id_cited": "appln_id_indirect"})
+    hard = hard[["docdb_family_id", "indirect_family_id"]].astype("int64").drop_duplicates()
+    blocked = population[["docdb_family_id", "cited_family_id"]].astype("int64")
+    blocked = blocked.rename(columns={"cited_family_id": "indirect_family_id"})
     hard = hard.merge(blocked, how="left", indicator=True)
-    hard = hard[hard["_merge"].eq("left_only") & hard["appln_id"].ne(hard["appln_id_indirect"])]
-    return population, easy, hard[["appln_id", "appln_id_indirect"]]
+    hard = hard[hard["_merge"].eq("left_only") & hard["docdb_family_id"].ne(hard["indirect_family_id"])]
+    return population, easy, hard[["docdb_family_id", "indirect_family_id"]]
 
 
 def make_queries(population, easy, hard, cpc, documents):
-    """One row per query, with all positive/hard choices; easy choices stay shared."""
+    """One row per query family, with all positive/hard choices; easy choices stay shared."""
     available = set(documents.index)
     sections = cpc.groupby("docdb_family_id")["cpc"].agg(lambda values: tuple(sorted(set(values))))
-    queries = population[["appln_id", "docdb_family_id", "publn_year"]].drop_duplicates("appln_id")
-    queries = queries[queries["appln_id"].isin(available)].copy()
+    queries = population[["docdb_family_id", "publn_year"]].drop_duplicates("docdb_family_id")
+    queries = queries[queries["docdb_family_id"].isin(available)].copy()
     queries["cpc"] = queries["docdb_family_id"].map(sections)
-    usable = population[population["appln_id_cited"].isin(available)]
+    usable = population[population["cited_family_id"].isin(available)]
     choices = {
-        "xyi": usable[usable["XYI"].eq(1)].groupby("appln_id")["appln_id_cited"].agg(tuple),
-        "a": usable[usable["A"].eq(1)].groupby("appln_id")["appln_id_cited"].agg(tuple),
-        "direct": population.groupby("appln_id")["appln_id_cited"].agg(tuple),
-        "hard": hard[hard["appln_id_indirect"].isin(available)].groupby("appln_id")["appln_id_indirect"].agg(tuple),
+        "xyi": usable[usable["XYI"].eq(1)].groupby("docdb_family_id")["cited_family_id"].agg(tuple),
+        "a": usable[usable["A"].eq(1)].groupby("docdb_family_id")["cited_family_id"].agg(tuple),
+        "direct": population.groupby("docdb_family_id")["cited_family_id"].agg(tuple),
+        "hard": hard[hard["indirect_family_id"].isin(available)].groupby("docdb_family_id")["indirect_family_id"].agg(tuple),
     }
     for name, options in choices.items():
-        queries[name] = queries["appln_id"].map(options).apply(lambda value: value if isinstance(value, tuple) else ())
+        queries[name] = queries["docdb_family_id"].map(options).apply(
+            lambda value: value if isinstance(value, tuple) else ())
     queries = queries.dropna(subset=["cpc"])
     queries = queries[(queries["xyi"].map(len) > 0)
                       & (queries["xyi"].map(len) + queries["a"].map(len) >= 5)
@@ -139,12 +128,45 @@ def make_queries(population, easy, hard, cpc, documents):
     eligible = []
     for (year, sections), group in queries.groupby(["publn_year", "cpc"], sort=False):
         pool = set(easy.loc[easy["earliest_publn_year"].between(year - 5, year)
-                            & easy["cpc"].isin(sections), "appln_id"])
+                            & easy["cpc"].isin(sections), "docdb_family_id"])
         for row in group.itertuples(index=False):
-            blocked = set(row.direct) | set(row.hard) | {row.appln_id}
+            blocked = set(row.direct) | set(row.hard) | {row.docdb_family_id}
             if len(pool) - sum(candidate in pool for candidate in blocked) >= 15:
-                eligible.append(row.appln_id)
-    return queries[queries["appln_id"].isin(eligible)].sort_values("appln_id")
+                eligible.append(row.docdb_family_id)
+    return queries[queries["docdb_family_id"].isin(eligible)].sort_values("docdb_family_id")
+
+
+def earliest_publication_numbers(publications):
+    """Format each application's earliest publication as authority + number + kind."""
+    publications = publications.sort_values(["publn_date", "pat_publn_id"]).drop_duplicates("appln_id")
+    number = (publications["publn_auth"].str.strip()
+              + publications["publn_nr"].str.strip()
+              + publications["publn_kind"].str.strip())
+    return pd.DataFrame({"appln_id": publications["appln_id"], "publication_number": number})
+
+
+def read_excluded_applications(paths):
+    """Read every numeric application ID from the training/validation CSV files."""
+    excluded = set()
+    for path in paths:
+        values = pd.read_csv(path).to_numpy().ravel()
+        excluded.update(int(value) for value in values if pd.notna(value))
+    return excluded
+
+
+def get_excluded_families(connection, schema, applications):
+    """Map the excluded applications to their DOCDB families."""
+    if not applications:
+        print("No training/validation exclusions supplied; this is not a verified held-out testset.")
+        return []
+    found = read_for_ids(connection, f"""
+        SELECT a.appln_id, a.docdb_family_id
+        FROM {{ids}} r JOIN {schema}.tls201_appln a ON a.appln_id=r.id
+    """, applications, "Reading families of excluded applications", batch_size=50000)
+    families = sorted({int(value) for value in found["docdb_family_id"]})
+    print(f"Excluding {len(families):,} families of {found['appln_id'].nunique():,}/{len(applications):,} "
+          "training/validation applications found in PATSTAT", flush=True)
+    return families
 
 
 def main(config_path=CONFIG_PATH):
@@ -156,7 +178,9 @@ def main(config_path=CONFIG_PATH):
     if settings["query_pool_size"] < 0 or settings["easy_pool_size"] < 0:
         raise ValueError("config.toml: query_pool_size and easy_pool_size must be nonnegative (0 means all)")
     schema = get_schema(settings["patstat_schema"])
+    excluded_applications = read_excluded_applications(settings["exclude_paths"])
     with get_connection() as connection:
+        excluded = get_excluded_families(connection, schema, excluded_applications)
         print("Reading EP A1/A2 publications", flush=True)
         ep = get_ep_patents(connection, schema, settings["year_min"], settings["year_max"])
         total_families = len(ep)
@@ -166,7 +190,7 @@ def main(config_path=CONFIG_PATH):
               f"(pool seed {settings['pool_seed']}); {len(citation_ids):,} citation sources "
               "including the independent easy-negative source sample", flush=True)
         direct = read_for_ids(connection, f"""
-            SELECT c.pat_publn_id, c.cited_pat_publn_id, p.appln_id AS appln_id_cited,
+            SELECT c.pat_publn_id, c.cited_pat_publn_id,
                    a.docdb_family_id AS cited_family_id, YEAR(a.earliest_publn_date) AS earliest_publn_year,
                    COALESCE(MAX(UPPER(k.citn_categ) REGEXP '[XYI]'), 0) AS XYI,
                    COALESCE(MAX(UPPER(k.citn_categ) LIKE '%A%'), 0) AS A
@@ -176,26 +200,27 @@ def main(config_path=CONFIG_PATH):
             JOIN {schema}.tls211_pat_publn p ON p.pat_publn_id=c.cited_pat_publn_id
             JOIN {schema}.tls201_appln a ON a.appln_id=p.appln_id
             WHERE c.cited_pat_publn_id>0 AND c.cited_pat_publn_id<{ARTIFICIAL}
-            GROUP BY c.pat_publn_id,c.cited_pat_publn_id,p.appln_id,a.docdb_family_id,YEAR(a.earliest_publn_date)
+            GROUP BY c.pat_publn_id,c.cited_pat_publn_id,a.docdb_family_id,YEAR(a.earliest_publn_date)
         """, citation_ids, "Reading direct citations", batch_size=settings["citation_batch_size"])
-        # Cheap early rejection; recheck after substitution and deduplication.
+        # Cheap early rejection; recheck after text selection.
         positives = direct[direct["XYI"].eq(1) | direct["A"].eq(1)]
-        counts = positives.groupby("pat_publn_id").agg(n=("appln_id_cited", "nunique"), xyi=("XYI", "max"))
+        counts = positives.groupby("pat_publn_id").agg(n=("cited_family_id", "nunique"), xyi=("XYI", "max"))
         ep = ep[ep["pat_publn_id"].isin(counts.index[(counts["n"] >= 5) & counts["xyi"].eq(1)])]
         if ep.empty:
             raise ValueError("No EP publications have five possible positives and an X/Y/I citation")
         print(f"Keeping {len(ep):,} EP publications with five possible positives "
               "and an X/Y/I citation before second-level lookup", flush=True)
         indirect = read_for_ids(connection, f"""
-            SELECT DISTINCT c.pat_publn_id AS cited_pat_publn_id, p.appln_id AS appln_id_indirect
+            SELECT DISTINCT c.pat_publn_id AS cited_pat_publn_id, a.docdb_family_id AS indirect_family_id
             FROM {{ids}} r JOIN {schema}.tls212_citation c ON c.pat_publn_id=r.id
             JOIN {schema}.tls211_pat_publn p ON p.pat_publn_id=c.cited_pat_publn_id
+            JOIN {schema}.tls201_appln a ON a.appln_id=p.appln_id
             WHERE c.cited_pat_publn_id>0 AND c.cited_pat_publn_id<{ARTIFICIAL}
         """, direct.loc[direct["pat_publn_id"].isin(ep["pat_publn_id"]), "cited_pat_publn_id"],
            "Reading second-level citations", batch_size=settings["citation_batch_size"])
-        source_ids = set(ep["appln_id"]) | set(direct["appln_id_cited"]) | set(indirect["appln_id_indirect"])
-        english, titles = get_english_substitutes(connection, schema, source_ids)
-        population, easy, hard = prepare_matches(ep, direct, indirect, english)
+        families = set(ep["docdb_family_id"]) | set(direct["cited_family_id"]) | set(indirect["indirect_family_id"])
+        texts = choose_family_texts(connection, schema, families, ep["appln_id"])
+        population, easy, hard = prepare_matches(ep, direct, indirect, texts["docdb_family_id"])
         cpc = read_for_ids(connection, f"""
             SELECT DISTINCT c.docdb_family_id, LEFT(c.cpc_class_symbol,1) AS cpc
             FROM {{ids}} r JOIN {schema}.tls225_docdb_fam_cpc c ON c.docdb_family_id=r.id
@@ -203,26 +228,36 @@ def main(config_path=CONFIG_PATH):
            "Reading CPC sections", batch_size=50000)
         cpc = cpc.dropna().drop_duplicates()
         easy = easy[easy["earliest_publn_year"].between(settings["year_min"] - 5, settings["year_max"])].merge(cpc, on="docdb_family_id")
-        easy = easy[["appln_id", "earliest_publn_year", "cpc"]].drop_duplicates()
-        ids = set(population["appln_id"]) | set(easy["appln_id"]) | set(hard["appln_id_indirect"])
-        ids |= set(population.loc[population["XYI"].eq(1) | population["A"].eq(1), "appln_id_cited"])
+        easy = easy[["docdb_family_id", "earliest_publn_year", "cpc"]].drop_duplicates()
+        needed = set(population["docdb_family_id"]) | set(easy["docdb_family_id"]) | set(hard["indirect_family_id"])
+        needed |= set(population.loc[population["XYI"].eq(1) | population["A"].eq(1), "cited_family_id"])
+        texts = texts[texts["docdb_family_id"].isin(needed)]
         abstracts = read_for_ids(connection, f"""
             SELECT b.appln_id, b.appln_abstract AS abstract
             FROM {{ids}} r JOIN {schema}.tls203_appln_abstr b ON b.appln_id=r.id
             WHERE b.appln_abstract_lg='en' AND TRIM(b.appln_abstract)<>''
-        """, ids, "Reading English text")
-    documents = titles.merge(abstracts, on="appln_id").dropna().drop_duplicates("appln_id")
-    documents = documents[documents["abstract"].str.strip().ne("")].set_index("appln_id").sort_index()
-    easy = easy[easy["appln_id"].isin(documents.index)]
+        """, texts["appln_id"], "Reading English text")
+        publications = read_for_ids(connection, f"""
+            SELECT p.appln_id, p.pat_publn_id, p.publn_date, p.publn_auth, p.publn_nr, p.publn_kind
+            FROM {{ids}} r JOIN {schema}.tls211_pat_publn p ON p.appln_id=r.id
+            WHERE p.pat_publn_id>0 AND p.pat_publn_id<{ARTIFICIAL}
+        """, texts["appln_id"], "Reading publication numbers", batch_size=50000)
+    documents = (texts.merge(abstracts.drop_duplicates("appln_id"), on="appln_id")
+                      .merge(earliest_publication_numbers(publications), on="appln_id")
+                      .dropna().drop_duplicates("docdb_family_id"))
+    documents = documents[documents["abstract"].str.strip().ne("")]
+    documents = documents.set_index("docdb_family_id")[["publication_number", "title", "abstract"]].sort_index()
+    easy = easy[easy["docdb_family_id"].isin(documents.index)]
     queries = make_queries(population, easy, hard, cpc, documents)
     if queries.empty:
         raise ValueError("No queries satisfy the five-positive and 25-negative requirements")
-    for name in ("appln_id", "docdb_family_id"):
-        queries[name] = queries[name].astype("int64")
+    queries["docdb_family_id"] = queries["docdb_family_id"].astype("int64")
     queries["publn_year"] = queries["publn_year"].astype("int16")
     easy["earliest_publn_year"] = easy["earliest_publn_year"].astype("int16")
     easy["cpc"] = easy["cpc"].astype("category")
-    data = {"queries": queries, "easy": easy, "documents": documents, "patstat_schema": schema}
+    # Exclusions are applied while sampling, so all eligible options stay in the file.
+    data = {"format": CANDIDATE_FORMAT, "queries": queries, "easy": easy, "documents": documents,
+            "excluded": excluded, "patstat_schema": schema}
     output = settings["candidates_file"]
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(output.name + ".tmp")

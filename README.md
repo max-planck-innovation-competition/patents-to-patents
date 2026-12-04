@@ -44,9 +44,11 @@ The testset follows the patent sampling procedure in [paecter-data](https://gith
 - Fifteen easy negatives: patents cited elsewhere, with overlapping CPC sections and a publication year between the query year minus five and the query year.
 - Ten hard negatives: patents cited by patents that the query cites.
 - No query/self, direct citations or repeated candidates among the negatives.
-- Unique query texts, using title plus abstract.
+- Unique query texts, using title plus abstract. Texts are compared after Unicode (NFKC) normalization, ignoring case and whitespace, and a query is skipped if any two of its 31 texts (the query and its 30 candidates) are the same.
 
-Training and validation patents can be excluded by supplying the original numeric-ID CSV files. Without these files, the generated data is **not verified as held out from model training**, including PaECTER training. New data from a newer PATSTAT edition is not an exact reproduction of the old testset.
+Documents are identified by DOCDB family, so every family has a single text, and duplicate checks and blocking compare families. Two members of the same family therefore cannot both be candidates, and a family cited by the query is never a negative. The family's text is its focal EP application if that has an English title and abstract. Otherwise it is the English member chosen by authority order (EP, WO, US, …). This differs from `paecter-data`, which identified documents by application and kept a cited application's own English text.
+
+PaECTER's training and validation patents are excluded, as in `paecter-data`, but by family: every family containing one of their applications is removed from the queries and from every candidate type (see `exclude_paths` below). Without these files, the generated data is **not verified as held out from model training**. New data from a newer PATSTAT edition is not an exact reproduction of the old testset.
 
 The metrics are RFR, MAP, MRR@10 and NDCG@10, using the existing calculations from `cross-corpus_testing`.
 
@@ -104,9 +106,27 @@ necessary, increase `query_pool_size` and rebuild. Set both pool sizes to 0 to
 process the full cohort.
 
 The output is `candidates_file`. It contains three
-DataFrames: query rows with all positive/hard options and direct-citation
-exclusions; shared easy-negative possibilities with their years/CPC sections;
-and English titles/abstracts indexed by application ID.
+DataFrames, all keyed by DOCDB family ID: query rows with all positive/hard
+options and direct-citation exclusions; shared easy-negative possibilities with
+their years/CPC sections; and the publication number, English title and abstract
+of each family. It also lists the excluded training/validation families.
+
+To exclude the original training and validation applications, list their CSV
+files in `config.toml`:
+
+~~~toml
+[data]
+exclude_paths = ["data/exclusions/training.csv", "data/exclusions/validation.csv"]
+~~~
+
+These are the `paecter-data` CSVs (`10_sample/training.csv` and
+`validation.csv`), with headers and numeric application IDs in every column.
+They are not public, so place them under `data/exclusions/`, which Git ignores.
+The builder maps every listed application to its DOCDB family through TLS201 and
+prints how many applications it found in the configured PATSTAT edition. The
+sampler then removes those families from queries and every candidate type and
+rechecks eligibility. Rebuild the candidate file after changing `exclude_paths`.
+An empty list disables the exclusion.
 
 The builder filters and deduplicates IDs before joining. Database operations are
 SELECT-only. Requested IDs are passed as a JSON parameter and used inside the
@@ -114,7 +134,7 @@ SELECT via MySQL 8's JSON_TABLE function; this does not create a database table.
 Direct and second-level citation requests contain at most `citation_batch_size`
 publication IDs each, also respecting the server's packet limit. These small
 requests are buffered before pandas converts their rows, and progress is printed
-after every batch. Indexed application, title and CPC lookups are also batched.
+after every batch. Title, publication-number and CPC lookups are also batched.
 Family-member and abstract lookups remain bulk reads, with streamed results, to
 avoid repeatedly scanning tables that lack suitable indexes. No personal schema,
 staging table or database write permission is required.
@@ -124,7 +144,8 @@ the invalid transaction before each retry. Only the failed query/batch is read
 again; partial rows from a failed attempt are discarded. Completed batches stay
 in memory during the run. Ctrl+C and SQL errors such as invalid syntax or missing
 permissions are not retried. Persistent server/network failures can still stop
-the build. English family membership is filtered before abstract metadata is read.
+the build. English abstract availability is checked before one text application
+per family is chosen and its title and abstract are read.
 
 If the connection keeps dropping, lower `citation_batch_size`, for example to
 2000. This does not change the output.
@@ -143,20 +164,11 @@ python data/_02_sample_test_patents.py
 The sampler needs pandas, the candidate file, and the data scripts. It needs
 neither .env nor a database connection. It writes `test_file` from the
 `[testset]` block, with one query, five positives and 25 negatives per line.
+Each document has `docdb_family_id`, `publication_number` (the earliest
+publication of the application whose text is used), `title` and `abstract`.
 Query texts and candidates are deduplicated. Changing `query_count` or `seed`
-never runs the database extraction again.
-
-To exclude the original training and validation application IDs, list their
-CSV files in `config.toml`:
-
-~~~toml
-[testset]
-exclude_paths = ["/path/to/training.csv", "/path/to/validation.csv"]
-~~~
-
-These CSVs have headers and numeric application IDs. Exclusions are applied
-to queries and every candidate type; eligibility is rechecked afterward.
-Without these files, the testset is not verified as held out from training.
+never runs the database extraction again. Candidate files from before the
+switch to family IDs are rejected; rebuild them with make build-candidates.
 
 Make equivalents are **make build-candidates**, **make sample-data** and
 **make prepare-data** to run both stages. There is no third preparation script.
@@ -226,6 +238,7 @@ The benchmark files come from [cross-corpus_testing](https://github.com/max-plan
 - `generate_benchmark_table.py` keeps the table formatting and calculations; the three SciRepEval datasets and their average are removed.
 - `Makefile` keeps the download, local evaluation, Slurm and table commands. Patent preparation replaces the Hugging Face dataset commands.
 - The two preparation scripts adapt EP selection, English substitution, citation sampling and text deduplication from `paecter-data`.
+  Documents are identified by DOCDB family instead of application ID.
 - `data/dbutil.py` provides the PATSTAT connection and read-only filtered-ID joins.
 
 The preparation scripts no longer need Stata, Windows data paths, a fixed 2023 PATSTAT database or generation of the full training set. Sampling corrections are commented where they occur. The benchmark metrics and pooling logic are unchanged.

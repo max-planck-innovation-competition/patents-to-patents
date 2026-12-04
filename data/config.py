@@ -6,6 +6,7 @@ from pathlib import Path
 
 BASE_PATH = Path(__file__).resolve().parent.parent
 CONFIG_PATH = BASE_PATH / "config.toml"
+CANDIDATE_FORMAT = 2
 
 
 def load_settings(path=CONFIG_PATH):
@@ -14,8 +15,8 @@ def load_settings(path=CONFIG_PATH):
         settings = tomllib.load(file)
     data, testset = settings["data"], settings["testset"]
     data["candidates_file"] = BASE_PATH / data["candidates_file"]
+    data["exclude_paths"] = [BASE_PATH / path for path in data["exclude_paths"]]
     testset["test_file"] = BASE_PATH / testset["test_file"]
-    testset["exclude_paths"] = [BASE_PATH / path for path in testset["exclude_paths"]]
     return settings
 
 

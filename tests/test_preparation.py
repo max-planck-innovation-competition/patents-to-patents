@@ -6,6 +6,7 @@ import json
 import sys
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -25,11 +26,19 @@ def load(name):
 builder = load("_01_get_patent_citations")
 sampler = load("_02_sample_test_patents")
 
+# All IDs below are DOCDB families unless named appln_id or pat_publn_id.
+QUERY_CITED = range(110, 116)
+OTHER_CITED = range(120, 126)
+EASY_CITED = range(300, 340)
+HARD = range(400, 415)
+USABLE = {10, 20, *QUERY_CITED, *OTHER_CITED, *EASY_CITED, *HARD}
 
-def write_config(directory, schema="test"):
+
+def write_config(directory, schema="test", exclude_paths=()):
     """Write a config.toml with absolute paths inside a temporary directory."""
     directory = Path(directory)
     candidates, test = (directory / "nested" / "candidates.pkl").as_posix(), (directory / "test.jsonl").as_posix()
+    excludes = json.dumps([Path(path).as_posix() for path in exclude_paths])
     path = directory / "config.toml"
     path.write_text(f"""
 [data]
@@ -40,12 +49,12 @@ query_pool_size = 1
 easy_pool_size = 0
 pool_seed = 1
 citation_batch_size = 10000
+exclude_paths = {excludes}
 candidates_file = "{candidates}"
 
 [testset]
 query_count = 2
 seed = 42
-exclude_paths = []
 test_file = "{test}"
 """, encoding="utf-8")
     return path, Path(candidates), Path(test)
@@ -55,30 +64,28 @@ def fixture(return_inputs=False):
     ep = pd.DataFrame([(1, 101, 10, 2020), (2, 102, 20, 2020)],
                       columns=["appln_id", "pat_publn_id", "docdb_family_id", "publn_year"])
     direct_rows = []
-    for publication, candidates in [(101, range(10, 16)), (102, range(20, 26)), (105, range(100, 140))]:
-        for n, candidate in enumerate(candidates):
-            direct_rows.append((publication, 10000 + candidate, candidate, candidate * 10,
-                                2019, int(n < 4), int(n >= 4)))
-    direct = pd.DataFrame(direct_rows, columns=["pat_publn_id", "cited_pat_publn_id", "appln_id_cited",
-                                               "cited_family_id", "earliest_publn_year", "XYI", "A"])
+    for publication, families in [(101, QUERY_CITED), (102, OTHER_CITED), (105, EASY_CITED)]:
+        for n, family in enumerate(families):
+            direct_rows.append((publication, 10000 + family, family, 2019, int(n < 4), int(n >= 4)))
+    # A second, earlier member of family 110 is cited as background (A) by the same query.
+    direct_rows.append((101, 99110, 110, 2018, 0, 1))
+    direct = pd.DataFrame(direct_rows, columns=["pat_publn_id", "cited_pat_publn_id", "cited_family_id",
+                                               "earliest_publn_year", "XYI", "A"])
+    # Second-level citations reach the query's own family (10) and a cited family (110).
     indirect = pd.DataFrame(
-        [(10000 + candidate, hard) for candidate in [*range(10, 16), *range(20, 26)]
-         for hard in [1, 10, *range(200, 215)]],
-        columns=["cited_pat_publn_id", "appln_id_indirect"])
-    ids = {1, 2, *range(10, 16), *range(20, 27), *range(100, 140), *range(200, 215)}
-    mapping = {value: value for value in ids}
-    mapping[25] = 26
+        [(10000 + family, hard) for family in [*QUERY_CITED, *OTHER_CITED] for hard in [10, 110, *HARD]],
+        columns=["cited_pat_publn_id", "indirect_family_id"])
     if return_inputs:
-        return ep, direct, indirect, mapping
-    population, easy, hard = builder.prepare_matches(ep, direct, indirect, mapping)
-    cpc = pd.DataFrame([(value, "A") for value in {10, 20, *direct["cited_family_id"]}],
-                       columns=["docdb_family_id", "cpc"])
-    easy = easy.merge(cpc, on="docdb_family_id")[["appln_id", "earliest_publn_year", "cpc"]].drop_duplicates()
+        return ep, direct, indirect
+    population, easy, hard = builder.prepare_matches(ep, direct, indirect, USABLE)
+    cpc = pd.DataFrame([(family, "A") for family in sorted(USABLE)], columns=["docdb_family_id", "cpc"])
+    easy = easy.merge(cpc, on="docdb_family_id")[["docdb_family_id", "earliest_publn_year", "cpc"]].drop_duplicates()
     documents = pd.DataFrame(
-        [(value, f"Title {value}", f"Abstract {value}") for value in sorted(set(mapping.values()))],
-        columns=["appln_id", "title", "abstract"]).set_index("appln_id")
+        [(family, f"EP{family:07d}A1", f"Title {family}", f"Abstract {family}") for family in sorted(USABLE)],
+        columns=["docdb_family_id", "publication_number", "title", "abstract"]).set_index("docdb_family_id")
     queries = builder.make_queries(population, easy, hard, cpc, documents)
-    return {"queries": queries, "easy": easy, "documents": documents, "patstat_schema": "test"}
+    return {"format": builder.CANDIDATE_FORMAT, "queries": queries, "easy": easy, "documents": documents,
+            "excluded": [], "patstat_schema": "test"}
 
 
 class PreparationTests(unittest.TestCase):
@@ -97,62 +104,120 @@ class PreparationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             builder.select_ep_pools(ep, -1, 20)
 
-    def test_presampled_builder_keeps_outside_positives_and_both_negative_types(self):
-        ep, direct, indirect, mapping = fixture(return_inputs=True)
-        # Publication 105 supplies easy candidates but must not become a query.
-        all_ep = pd.concat([ep, pd.DataFrame([(5, 105, 50, 2020)], columns=ep.columns)], ignore_index=True)
-        documents = fixture()["documents"].reset_index()
-        families = {10, 20, *direct["cited_family_id"]}
-        cpc = pd.DataFrame([(family, "A") for family in families], columns=["docdb_family_id", "cpc"])
-        calls = []
+    def test_one_text_per_family_prefers_focal_then_authority_order(self):
+        members = pd.DataFrame([(70, 7, "EP"), (71, 7, "US"), (72, 7, "WO"),
+                                (79, 8, "EP"), (80, 8, "EP"), (90, 9, "DE")],
+                               columns=["appln_id", "docdb_family_id", "appln_auth"])
 
         def read_ids(connection, query, ids, label="", **kwargs):
             ids = set(ids)
-            calls.append((label, ids))
+            if label == "Reading family members":
+                self.assertEqual(ids, {7, 8, 9})
+                return members.copy()
+            if label == "Reading English abstract availability":
+                return pd.DataFrame({"appln_id": sorted(ids & {71, 72, 79, 80, 90})})
+            if label == "Reading chosen English titles":
+                self.assertEqual(ids, {72, 80, 90})
+                return pd.DataFrame({"appln_id": [72, 80], "title": ["WO title", "Focal title"]})
+            self.fail(f"Unexpected lookup: {label}")
+
+        with patch.object(builder, "read_for_ids", side_effect=read_ids):
+            texts = builder.choose_family_texts(object(), "test", {7, 8, 9}, preferred=[80])
+        self.assertEqual(dict(zip(texts["docdb_family_id"], texts["appln_id"])), {7: 72, 8: 80})
+
+    def test_family_members_count_once_and_are_blocked_across_roles(self):
+        ep, direct, indirect = fixture(return_inputs=True)
+        population, easy, hard = builder.prepare_matches(ep, direct, indirect, USABLE)
+        flags = population.set_index(["docdb_family_id", "cited_family_id"])
+        self.assertEqual(len(flags.loc[10]), 6)
+        self.assertEqual(tuple(flags.loc[(10, 110), ["XYI", "A"]]), (1, 0))
+        self.assertEqual(easy.set_index("docdb_family_id").loc[110, "earliest_publn_year"], 2018)
+        q1_hard = set(hard.loc[hard["docdb_family_id"].eq(10), "indirect_family_id"])
+        self.assertEqual(q1_hard, set(HARD))
+        q2_hard = set(hard.loc[hard["docdb_family_id"].eq(20), "indirect_family_id"])
+        self.assertEqual(q2_hard, {10, 110, *HARD})
+        # Unusable families (no English text) never become candidates.
+        _, easy, hard = builder.prepare_matches(ep, direct, indirect, USABLE - {300, 400})
+        self.assertNotIn(300, set(easy["docdb_family_id"]))
+        self.assertNotIn(400, set(hard["indirect_family_id"]))
+
+    def test_builder_keeps_outside_positives_and_both_negative_types(self):
+        ep, direct, indirect = fixture(return_inputs=True)
+        # Publication 105 supplies easy candidates but must not become a query.
+        all_ep = pd.concat([ep, pd.DataFrame([(5, 105, 50, 2020)], columns=ep.columns)], ignore_index=True)
+        cpc = pd.DataFrame([(family, "A") for family in sorted(USABLE)], columns=["docdb_family_id", "cpc"])
+        # Text applications deliberately differ from family IDs.
+        texts = pd.DataFrame([(family, family + 5000, f"Title {family}") for family in sorted(USABLE | {50})],
+                             columns=["docdb_family_id", "appln_id", "title"])
+        calls = {}
+
+        def read_ids(connection, query, ids, label="", **kwargs):
+            ids = set(ids)
+            calls[label] = ids
             if label == "Reading direct citations":
                 self.assertEqual(ids, {101, 102, 105})
                 return direct[direct["pat_publn_id"].isin(ids)].copy()
             if label == "Reading second-level citations":
-                self.assertEqual(ids, set(range(10010, 10016)))
+                self.assertEqual(ids, {10000 + family for family in QUERY_CITED} | {99110})
                 return indirect[indirect["cited_pat_publn_id"].isin(ids)].copy()
             if label == "Reading CPC sections":
                 return cpc[cpc["docdb_family_id"].isin(ids)].copy()
             if label == "Reading English text":
-                return documents.loc[documents["appln_id"].isin(ids), ["appln_id", "abstract"]].copy()
+                return pd.DataFrame({"appln_id": sorted(ids), "abstract": [f"Abstract {i}" for i in sorted(ids)]})
+            if label == "Reading publication numbers":
+                rows = [(appln, appln, date(2021, 1, 1), "EP", f"{appln:07d}", "A1") for appln in ids]
+                rows += [(appln, appln + 1, date(2023, 1, 1), "EP", f"{appln:07d}", "B1") for appln in ids]
+                return pd.DataFrame(rows, columns=["appln_id", "pat_publn_id", "publn_date",
+                                                   "publn_auth", "publn_nr", "publn_kind"])
+            if label == "Reading families of excluded applications":
+                self.assertEqual(ids, {5300, 5400, 7401, 999999})
+                # Application 7401 is another member of family 401; 999999 is not in PATSTAT.
+                return pd.DataFrame([(5300, 300), (5400, 400), (7401, 401)],
+                                    columns=["appln_id", "docdb_family_id"])
             self.fail(f"Unexpected lookup: {label}")
 
-        def english(connection, schema, ids):
-            self.assertTrue({1, 10, 100, 200} <= set(ids))
-            return mapping, documents[["appln_id", "title"]].copy()
+        def choose_texts(connection, schema, families, preferred):
+            self.assertTrue({10, 110, 300, 400} <= set(families))
+            self.assertEqual(set(preferred), {1})
+            return texts[texts["docdb_family_id"].isin(families)].copy()
 
         with tempfile.TemporaryDirectory() as directory:
-            config, output, _ = write_config(directory)
+            training, validation = Path(directory) / "training.csv", Path(directory) / "validation.csv"
+            training.write_text("appln_id,positive,negative\n5300,5400,\n", encoding="utf-8")
+            validation.write_text("appln_id,positive,negative\n7401,999999,5300\n", encoding="utf-8")
+            config, output, _ = write_config(directory, exclude_paths=[training, validation])
             with contextlib.ExitStack() as stack:
                 stack.enter_context(patch.object(builder, "get_connection", return_value=contextlib.nullcontext(object())))
                 stack.enter_context(patch.object(builder, "get_ep_patents", return_value=all_ep))
                 stack.enter_context(patch.object(builder, "read_for_ids", side_effect=read_ids))
-                stack.enter_context(patch.object(builder, "get_english_substitutes", side_effect=english))
+                stack.enter_context(patch.object(builder, "choose_family_texts", side_effect=choose_texts))
                 stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                 builder.main(config)
             saved = pd.read_pickle(output)
+        self.assertEqual(saved["format"], builder.CANDIDATE_FORMAT)
         self.assertEqual(saved["patstat_schema"], "test")
-        self.assertEqual(saved["queries"]["appln_id"].tolist(), [1])
-        self.assertTrue(set(range(100, 140)) <= set(saved["easy"]["appln_id"]))
-        self.assertEqual(saved["queries"].iloc[0]["xyi"], (10, 11, 12, 13))
-        qid, pos, neg = sampler.sample_test_patents(saved, 1)[0]
-        self.assertEqual((qid, len(pos), len(neg)), (1, 5, 25))
-        self.assertTrue(set(pos + neg).isdisjoint({1, 2, 5}))
-        self.assertTrue(set(neg[15:]) <= set(range(200, 215)))
+        self.assertEqual(saved["queries"]["docdb_family_id"].tolist(), [10])
+        self.assertEqual(saved["queries"].iloc[0]["xyi"], (110, 111, 112, 113))
+        self.assertTrue(set(EASY_CITED) <= set(saved["easy"]["docdb_family_id"]))
+        # Earliest publication of the chosen text application, not the family ID.
+        self.assertEqual(saved["documents"].loc[10, "publication_number"], "EP0005010A1")
+        # Excluded families stay in the file and are removed while sampling.
+        self.assertEqual(saved["excluded"], [300, 400, 401])
+        self.assertIn(300, set(saved["easy"]["docdb_family_id"]))
+        qid, pos, neg = sampler.sample_test_patents(saved, 1, excluded=saved["excluded"])[0]
+        self.assertEqual((qid, len(pos), len(neg)), (10, 5, 25))
+        self.assertTrue(set(pos + neg).isdisjoint({10, 20, 50, 300, 400, 401}))
+        self.assertTrue(set(neg[15:]) <= set(HARD))
 
     def test_all_options_retained_and_valid_samples(self):
         data = fixture()
         self.assertEqual(len(data["queries"]), 2)
         self.assertGreater(len(data["queries"].iloc[0]["hard"]), 10)
         # Easy negatives cited by another, rejected focal patent remain available.
-        self.assertTrue(set(range(100, 140)) <= set(data["easy"]["appln_id"]))
+        self.assertTrue(set(EASY_CITED) <= set(data["easy"]["docdb_family_id"]))
         selected = sampler.sample_test_patents(data, 2)
         for qid, pos, neg in selected:
-            row = data["queries"].set_index("appln_id").loc[qid]
+            row = data["queries"].set_index("docdb_family_id").loc[qid]
             self.assertEqual((len(pos), len(neg)), (5, 25))
             self.assertEqual(len(set(pos + neg)), 30)
             self.assertNotIn(qid, pos + neg)
@@ -164,12 +229,12 @@ class PreparationTests(unittest.TestCase):
 
     def test_exclusions_recheck_all_candidate_types(self):
         data = fixture()
-        excluded = {1, 10, 20, 100, 200, 201}
+        excluded = {10, 110, 120, 300, 400, 401}
         selected = sampler.sample_test_patents(data, 1, excluded=excluded)
         for qid, pos, neg in selected:
             self.assertFalse({qid, *pos, *neg} & excluded)
         with self.assertRaises(ValueError):
-            sampler.sample_test_patents(data, 2, excluded={1})
+            sampler.sample_test_patents(data, 2, excluded={10})
 
     def test_reproducible_samples_and_nested_sizes(self):
         data = fixture()
@@ -179,14 +244,15 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual(large, sampler.sample_test_patents(data, 2, seed=4))
 
     def test_duplicate_text_cases_are_rejected(self):
-        for first, second in [(10, 11), (11, 200), (200, 201), (1, 11), (1, 200)]:
+        # Pairs of positives, positive/hard, hards, query/positive and query/hard.
+        for first, second in [(110, 111), (111, 400), (400, 401), (10, 111), (10, 400)]:
             with self.subTest(first=first, second=second):
                 data = fixture()
-                data["queries"] = data["queries"][data["queries"]["appln_id"].eq(1)].copy()
-                data["queries"]["hard"] = [tuple(range(200, 210))]
-                data["documents"].loc[second] = [
+                data["queries"] = data["queries"][data["queries"]["docdb_family_id"].eq(10)].copy()
+                data["queries"]["hard"] = [tuple(range(400, 410))]
+                data["documents"].loc[second, ["title", "abstract"]] = [
                     "  " + value.upper().replace(" ", "\t") + "  "
-                    for value in data["documents"].loc[first]
+                    for value in data["documents"].loc[first, ["title", "abstract"]]
                 ]
                 with self.assertRaisesRegex(ValueError, "only 0"):
                     sampler.sample_test_patents(data, 1)
@@ -195,10 +261,10 @@ class PreparationTests(unittest.TestCase):
 
     def test_skips_duplicate_case_and_keeps_sampling(self):
         data = fixture()
-        self.assertEqual(sampler.sample_test_patents(data, 1, seed=42)[0][0], 2)
-        data["documents"].loc[21] = data["documents"].loc[20]
+        self.assertEqual(sampler.sample_test_patents(data, 1, seed=42)[0][0], 20)
+        data["documents"].loc[121] = data["documents"].loc[120]
         selected = sampler.sample_test_patents(data, 1, seed=42)
-        self.assertEqual([qid for qid, _, _ in selected], [1])
+        self.assertEqual([qid for qid, _, _ in selected], [10])
         self.assertEqual((len(selected[0][1]), len(selected[0][2])), (5, 25))
 
     def test_same_title_with_different_abstract_is_allowed(self):
@@ -208,7 +274,7 @@ class PreparationTests(unittest.TestCase):
 
     def test_duplicate_texts_and_insufficient_easy_candidates(self):
         data = fixture()
-        data["documents"].loc[2] = data["documents"].loc[1]
+        data["documents"].loc[20] = data["documents"].loc[10]
         with self.assertRaisesRegex(ValueError, "only 1"):
             sampler.sample_test_patents(data, 2)
         data["easy"] = data["easy"].iloc[:1]
@@ -228,12 +294,24 @@ class PreparationTests(unittest.TestCase):
             self.assertEqual(len(rows), 2)
             self.assertEqual(len(rows[0]["pos"]), 5)
             self.assertEqual(len(rows[0]["neg"]), 25)
+            self.assertEqual(set(rows[0]["query"]), {"docdb_family_id", "publication_number", "title", "abstract"})
+            self.assertEqual(rows[0]["query"]["publication_number"], f"EP{rows[0]['query']['docdb_family_id']:07d}A1")
             original = output.read_bytes()
             data = fixture()
             with self.assertRaises(KeyError):
-                sampler.write_test_data(data["documents"], [(999, [10], [200])], output)
+                sampler.write_test_data(data["documents"], [(999, [110], [400])], output)
             self.assertEqual(output.read_bytes(), original)
             self.assertFalse(output.with_name(output.name + ".tmp").exists())
+
+    def test_sampler_rejects_candidate_files_from_older_builders(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config, mega, _ = write_config(directory)
+            mega.parent.mkdir()
+            old = fixture()
+            del old["format"]
+            pd.to_pickle(old, mega)
+            with self.assertRaisesRegex(ValueError, "make build-candidates"):
+                sampler.main(config)
 
     def test_config_paths_resolve_from_project_root_and_schema_is_required(self):
         import config

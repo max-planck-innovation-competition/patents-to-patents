@@ -5,18 +5,19 @@ year_min = 1985
 year_max = 2025
 pool_seed = 42
 # Random EP families before citation lookup; 0 uses all families.
-query_pool_size = 50000
+query_pool_size = 150000
 # Independent EP families supplying easy-negative candidates; 0 uses all.
 easy_pool_size = 50000
 # Maximum publication IDs per citation request.
 citation_batch_size = 10000
-
-[testset]
-query_count = 5000
-seed = 42
 # CSVs of training/validation application IDs to exclude from the testset.
+# The builder maps them to DOCDB families; rebuild after changing them.
 exclude_paths = [
     "data/exclusions/training.csv",
     "data/exclusions/validation.csv",
 ]
+
+[testset]
+query_count = 5000
+seed = 42
 test_file = "data/patent_test/split_test.jsonl"
