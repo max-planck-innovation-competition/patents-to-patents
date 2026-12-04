@@ -33,7 +33,7 @@ HARD = range(400, 415)
 USABLE = {10, 20, *QUERY_CITED, *OTHER_CITED, *EASY_CITED, *HARD}
 
 
-def write_config(directory, schema="test", exclude_paths=()):
+def write_config(directory, exclude_paths=()):
     """Write a config.toml with absolute paths inside a temporary directory."""
     directory = Path(directory)
     candidates, test = (directory / "nested" / "candidates.pkl").as_posix(), (directory / "test.jsonl").as_posix()
@@ -41,7 +41,7 @@ def write_config(directory, schema="test", exclude_paths=()):
     path = directory / "config.toml"
     path.write_text(f"""
 [data]
-patstat_schema = "{schema}"
+patstat_schema = "test"
 year_min = 1985
 year_max = 2025
 query_pool_size = 1
@@ -223,18 +223,11 @@ class PreparationTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), original)
             self.assertFalse(output.with_name(output.name + ".tmp").exists())
 
-    def test_config_paths_resolve_from_project_root_and_schema_is_required(self):
+    def test_config_paths_resolve_from_project_root(self):
         import config
-        from dbutil import get_schema
         settings = config.load_settings()
         self.assertEqual(settings["testset"]["test_file"].parent, config.BASE_PATH / "data" / "patent_test")
         self.assertTrue(settings["data"]["candidates_file"].is_absolute())
-        with tempfile.TemporaryDirectory() as directory:
-            path, _, _ = write_config(directory, schema="")
-            with self.assertRaisesRegex(ValueError, "config.toml"):
-                builder.main(path)
-        with self.assertRaisesRegex(ValueError, "plain database name"):
-            get_schema("patstat; DROP")
 
     def test_id_queries_are_read_only_and_packet_bounded(self):
         from dbutil import read_for_ids

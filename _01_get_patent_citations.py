@@ -5,7 +5,7 @@ from random import Random
 import pandas as pd
 
 from config import CANDIDATE_FORMAT, CONFIG_PATH, load_settings
-from dbutil import get_connection, get_schema, read_for_ids, read_sql
+from dbutil import get_connection, read_for_ids, read_sql
 
 ARTIFICIAL = 900_000_000
 AUTHORITY_ORDER = ["EP", "WO", "US", "GB", "CA", "AU", "DE", "CN", "TW", "KR", "FR", "JP"]
@@ -177,7 +177,8 @@ if __name__ == "__main__":
         raise ValueError("config.toml: citation_batch_size must be positive")
     if settings["query_pool_size"] < 0 or settings["easy_pool_size"] < 0:
         raise ValueError("config.toml: query_pool_size and easy_pool_size must be nonnegative (0 means all)")
-    schema = get_schema(settings["patstat_schema"])
+    schema = settings["patstat_schema"]
+    print(f"Using PATSTAT database: {schema}", flush=True)
     excluded_applications = read_excluded_applications(settings["exclude_paths"])
     with get_connection() as connection:
         excluded = get_excluded_families(connection, schema, excluded_applications)

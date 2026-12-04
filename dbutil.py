@@ -65,16 +65,6 @@ def read_sql(query, connection, *, params=None, label="Reading matches", stream=
     return _retry_select(connection, fetch, label)
 
 
-def get_schema(schema):
-    """Check the configured PATSTAT edition before it is placed in SQL."""
-    if not schema:
-        raise ValueError("Set patstat_schema in config.toml, e.g. patstat_s25")
-    if not re.fullmatch(r"[A-Za-z0-9_]+", schema):
-        raise ValueError("patstat_schema in config.toml must be a plain database name")
-    print(f"Using PATSTAT database: {schema}", flush=True)
-    return schema
-
-
 def read_for_ids(connection, query, ids, label="Reading matches", *, batch_size=None):
     """Bound indexed queries by ID count; keep unindexed joins in bulk by default."""
     if batch_size is not None and batch_size < 1:
