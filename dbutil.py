@@ -16,19 +16,14 @@ def _retry_select(connection, operation, label):
             return operation()
         except DBAPIError as error:
             code = error.orig.args[0] if error.orig.args else None
-            if not error.connection_invalidated and code not in {2002, 2003, 2006, 2013, 2055}:
+            if not error.connection_invalidated and code not in {2002, 2003}:
                 raise
-            # Even AUTOCOMMIT connections have SQLAlchemy transaction bookkeeping.
-            # Clear it before the next operation opens a fresh DBAPI connection.
-            connection.invalidate()
-            connection.rollback()
+            connection.invalidate()  # Clear SQLAlchemy's transaction bookkeeping (even
+            connection.rollback()    # under AUTOCOMMIT) so the next read reconnects.
             if attempt == 3:
-                print(f"{label}: connection failed after four attempts", flush=True)
                 raise
-            delay = 2 ** (attempt + 1)
-            print(f"{label}: MySQL connection lost ({code}); reconnecting and retrying "
-                  f"this read in {delay}s (retry {attempt + 1}/3)", flush=True)
-            sleep(delay)
+            print(f"{label}: MySQL connection lost ({code}); retry {attempt + 1}/3", flush=True)
+            sleep(2 ** (attempt + 1))
 
 
 def read_sql(query, connection, *, params=None, label="Reading matches", stream=False):
