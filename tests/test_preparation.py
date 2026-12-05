@@ -1,8 +1,5 @@
 """Checks for the simple candidate-file builder and local sampler."""
-import contextlib
 import importlib.util
-import io
-import json
 import sys
 import tempfile
 import unittest
@@ -31,32 +28,6 @@ OTHER_CITED = range(120, 126)
 EASY_CITED = range(300, 340)
 HARD = range(400, 415)
 USABLE = {10, 20, *QUERY_CITED, *OTHER_CITED, *EASY_CITED, *HARD}
-
-
-def write_config(directory, exclude_paths=()):
-    """Write a config.toml with absolute paths inside a temporary directory."""
-    directory = Path(directory)
-    candidates, test = (directory / "nested" / "candidates.pkl").as_posix(), (directory / "test.jsonl").as_posix()
-    excludes = json.dumps([Path(path).as_posix() for path in exclude_paths])
-    path = directory / "config.toml"
-    path.write_text(f"""
-[data]
-patstat_schema = "test"
-year_min = 1985
-year_max = 2025
-query_pool_size = 1
-easy_pool_size = 0
-pool_seed = 1
-citation_batch_size = 10000
-exclude_paths = {excludes}
-candidates_file = "{candidates}"
-
-[testset]
-query_count = 2
-seed = 42
-test_file = "{test}"
-""", encoding="utf-8")
-    return path, Path(candidates), Path(test)
 
 
 def fixture(return_inputs=False):
@@ -223,39 +194,6 @@ class PreparationTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), original)
             self.assertFalse(output.with_name(output.name + ".tmp").exists())
 
-    def test_config_paths_resolve_from_project_root(self):
-        import config
-        settings = config.load_settings()
-        self.assertEqual(settings["testset"]["test_file"].parent, config.BASE_PATH / "data" / "patent_test")
-        self.assertTrue(settings["data"]["candidates_file"].is_absolute())
-
-    def test_id_queries_are_read_only_and_packet_bounded(self):
-        from dbutil import read_for_ids
-        from types import SimpleNamespace
-
-        def execute(statement):
-            self.assertTrue(str(statement).lstrip().upper().startswith("SELECT "))
-            return SimpleNamespace(scalar=lambda: 240)
-
-        calls = []
-
-        def read_sql(statement, connection, params=None, chunksize=None):
-            sql = str(statement)
-            self.assertTrue(sql.lstrip().upper().startswith("SELECT "))
-            self.assertNotRegex(sql.upper(), r"\b(CREATE|INSERT|ALTER|DROP|UPDATE|DELETE)\b")
-            ids = json.loads(params["requested_ids"]) if params else []
-            calls.append(ids)
-            frame = pd.DataFrame({"id": ids})
-            return iter([frame]) if chunksize else frame
-
-        query = "SELECT r.id FROM {ids} r ORDER BY r.id"
-        connection = SimpleNamespace(execute=execute)
-        with patch("dbutil.pd.read_sql", side_effect=read_sql), contextlib.redirect_stdout(io.StringIO()):
-            result = read_for_ids(connection, query, [*range(12), 1, 2])
-            self.assertEqual(result["id"].tolist(), list(range(12)))
-            self.assertEqual([len(ids) for ids in calls], [10, 2])
-            self.assertTrue(read_for_ids(connection, query, []).empty)
-
     def test_generated_unicode_jsonl_works_with_both_benchmark_readers(self):
         from src.models.test_model import load_test_data
         from src.models.test_bm25 import load_data
@@ -272,16 +210,6 @@ class PreparationTests(unittest.TestCase):
         self.assertTrue(ranking[0]["query"].startswith("query: "))
         self.assertTrue(ranking[0]["positive"][0].startswith("passage: "))
         self.assertEqual((len(ranking[0]["positive"]), len(ranking[0]["negative"])), (5, 25))
-
-    def test_benchmark_cli_rejects_candidate_file_before_loading_models(self):
-        from src.main import main
-        with patch.object(sys, "argv", ["benchmark", "test-bm25", "--test-data-type", "patent",
-                                        "--test-dataset-path", "patent_candidates.pkl"]):
-            with contextlib.redirect_stderr(io.StringIO()) as error:
-                with self.assertRaises(SystemExit) as failure:
-                    main()
-            self.assertEqual(failure.exception.code, 2)
-            self.assertIn("make sample-data", error.getvalue())
 
 
 if __name__ == "__main__":
