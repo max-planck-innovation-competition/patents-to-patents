@@ -1,244 +1,183 @@
 # Models Benchmarking on Patent Citation Data
 
-This repository benchmarks our models against several baseline models on patent-to-patent citation data from PATSTAT.
+Benchmarks our embedding models (Pat-SPECTER, PaECTER) against baseline models from Hugging Face (BERT, BERT for Patents, SciBERT, SPECTER/SPECTER2, PatentSBERTa, E5, GTE, BGE, patembed-large, ...) and BM25 on predicting which patents a patent cites.
 
-## Overview
+Each of the 5,000 test cases consists of a randomly drawn EP patent family (query), 5 patents it cites according to PATSTAT (positives), 15 easy negatives and 10 hard negatives. Models rank the 30 candidates by cosine similarity of title + abstract embeddings.
 
-The baseline models are mostly BERT-based and downloaded from Hugging Face:
+Metrics: RFR (rank of first relevant), MAP, MRR@10, nDCG@10.
 
-- BERT-large (uncased)
-- BERT for Patents
-- SciBERT (uncased)
-- SPECTER
-- SPECTER2 (base)
-- SPECTER2 + proximity
-- gte-large
-- PatentSBERTa
-- bge-large-en-v1.5
-- e5-large-v2
-- patembed-large (IN, OUT and MIXED)
+The workflow has two parts:
 
-Additionally, we include BM25 as a classical baseline.
+1. **Data preparation**, run locally (needs access to PATSTAT on MySQL).
+2. **Benchmark**, run on the MPCDF Raven cluster using Python and SLURM GPU jobs.
 
-Our models are PatSPECTER and PaECTER. PubPaECTER is disabled by default because it has no public Hugging Face download.
+All scripts are run from the repository root. Inputs and intermediate files go to `data/` (not committed), all results to `output/`.
 
-## Model Configuration
+## 1. Data preparation
 
-All model information is managed in `models_config.yaml` in the project root. Each model entry contains:
+Requirements:
 
-- `huggingface_id` – Hugging Face repo ID for downloading
-- `display_name` – Name shown in tables
-- `directory_name` – Folder name under `pretrained_models/` and used for result files
+- Python 3.12 with `pip install -r requirements-data.txt` (enough for data preparation; `requirements.txt` also installs the benchmark packages)
+- A `.env` file in the repository root (copy `.env.example`), with the connection details of a read-only MySQL account:
+  ```
+  MYSQL_HOST=
+  MYSQL_PORT=3306
+  MYSQL_USER=
+  MYSQL_PASSWORD=
+  ```
+- The PATSTAT schema named by `patstat_schema` in `config.toml` (e.g. `patstat_s26`), with tables TLS201, TLS202, TLS203, TLS211, TLS212, TLS215 and TLS225. The scripts only run SELECTs.
+- PaECTER's training and validation applications, listed in `exclude_paths` in `config.toml`: the `paecter-data` CSVs `10_sample/training.csv` and `validation.csv` with numeric application IDs. They are not public; place them in `data/exclusions/`. Without them, the testset is **not verified as held out from model training**.
 
-Some models also have query and document prefixes, embedding normalization or an adapter. E5 uses `query: ` and `passage: `. BGE has no prefix. SPECTER2 + proximity loads the `allenai/specter2` adapter on `allenai/specter2_base`; the separate base entry has no adapter.
-
-To add a model, add its entry to `models_config.yaml`, then run `make generate-makefile-models`. To include PubPaECTER, place its files under `pretrained_models/pubpaecter/`, enable it in the YAML file, and regenerate `models.mk`.
-
-## Evaluation Data
-
-The testset follows the patent sampling procedure in [paecter-data](https://github.com/max-planck-innovation-competition/paecter-data):
-
-- One focal EP A1/A2 publication per DOCDB family, from `year_min` through `year_max` in `config.toml`.
-- English titles and abstracts, substituting an English family member when needed.
-- Five positive patent citations in categories X/Y/I/A, with at least one X/Y/I citation. Four X/Y/I and one A are preferred when available.
-- Fifteen easy negatives: patents cited elsewhere, with overlapping CPC sections and a publication year between the query year minus five and the query year.
-- Ten hard negatives: patents cited by patents that the query cites.
-- No query/self, direct citations or repeated candidates among the negatives.
-- Unique query texts, using title plus abstract. Texts are compared after Unicode (NFKC) normalization, ignoring case and whitespace, and a query is skipped if any two of its 31 texts (the query and its 30 candidates) are the same.
-
-Documents are identified by DOCDB family, so every family has a single text, and duplicate checks and blocking compare families. Two members of the same family therefore cannot both be candidates, and a family cited by the query is never a negative. The family's text is its focal EP application if that has an English title and abstract. Otherwise it is the English member chosen by authority order (EP, WO, US, …). This differs from `paecter-data`, which identified documents by application and kept a cited application's own English text.
-
-PaECTER's training and validation patents are excluded, as in `paecter-data`, but by family: every family containing one of their applications is removed from the queries and from every candidate type (see `exclude_paths` below). Without these files, the generated data is **not verified as held out from model training**. New data from a newer PATSTAT edition is not an exact reproduction of the old testset.
-
-The metrics are RFR, MAP, MRR@10 and NDCG@10, using the existing calculations from `cross-corpus_testing`.
-
-## Prerequisites
-
-- Python 3.12, Make, Git and Git LFS
-- Access to a MySQL server containing licensed PATSTAT tables
-- Slurm access if you want to submit GPU jobs
-
-From the project root, install the Python packages:
+Run (or `make prepare-data`):
 
 ```sh
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-git lfs version
-cp .env.example .env
+python _01_get_patent_citations.py   # PATSTAT: query pool, citations, candidate choices and texts
+python _02_sample_test_patents.py    # local, pandas only: sample the test cases
 ```
 
-Set your MySQL server, port, user and password in `.env`. Use a read-only MySQL account. The scripts do not create, alter or drop database tables.
+| File | Content |
+| --- | --- |
+| `data/patent_test/patent_candidates.pkl` | All eligible queries with their positive and hard-negative choices, a shared easy-negative table, the texts, and the excluded families |
+| `data/patent_test/split_test.jsonl` | **Test data**: one line per query with `query`, `pos`, `neg`, each item having `docdb_family_id`, `publication_number`, `title`, `abstract` |
 
-All other settings are in `config.toml`: the PATSTAT edition, the build and sampling parameters, exclusion files and file paths. The scripts and Makefile take no overrides, so the committed `config.toml` documents how the committed results were produced. Commit changes to it together with new results.
+The first script needs the database and is a full rebuild each time; it replaces its output only when it succeeds. The second needs neither `.env` nor a database, so changing `query_count` or `seed` only requires rerunning it (`make sample-data`). Rebuild the candidate file after changing anything in `[data]`, including `exclude_paths`.
 
-Set `patstat_schema` in `config.toml` to the PATSTAT database to read, for example `patstat_s26`. The build stops if it is empty.
+All parameters (PATSTAT edition, years, pool sizes, seeds, number of queries) and paths are set in `config.toml`, which the benchmark also reads. None can be passed on the command line, so commit changes to `config.toml` together with the results they produced.
 
-The required tables are TLS201, TLS202, TLS203, TLS211, TLS212, TLS215 and TLS225, with their standard PATSTAT table names. Stage 1 prepares a reusable candidate file for an initial random query pool; the final sample count affects only the local second stage.
+The data preparation is tested with `python -m unittest discover -s tests` (the database is mocked).
 
-The Makefile uses `python` from the active environment, including Conda. If needed, set `PYTHON=/absolute/path/to/python` when running Make. This is the only Make variable you need to set.
+### Sampling
 
-## Benchmarking
+The sampling follows the patent procedure in [paecter-data](https://github.com/max-planck-innovation-competition/paecter-data):
 
-### Step 1: Build once, then sample locally
+- Queries are EP A1/A2 publications, one per DOCDB family, from `year_min` through `year_max`. The first script draws `query_pool_size` of them at random (`pool_seed`) before looking up citations. If fewer than `query_count` turn out eligible, increase `query_pool_size` and rebuild; 0 uses the full cohort.
+- Titles and abstracts are English, taken from an English family member if needed.
+- Positives are five cited patents in categories X/Y/I/A, with at least one X/Y/I; four X/Y/I and one A are preferred.
+- Easy negatives are patents cited elsewhere, with overlapping CPC sections and published between five years before and the year of the query. They come from the patents cited by the query pool plus `easy_pool_size` randomly drawn EP families.
+- Hard negatives are patents cited by the patents the query cites.
+- Negatives never include the query or its direct citations, and no candidate repeats.
+- Query texts are unique, and a case is skipped if any two of its 31 texts are the same. Texts are compared after Unicode (NFKC) normalization, ignoring case and whitespace.
 
-There are two scripts: build a candidate file once, then sample locally.
-There are no persistent caches or checkpoints.
+Unlike `paecter-data`, documents are identified by DOCDB family rather than application. Each family has one text: its focal EP application if that has an English title and abstract, otherwise the English member chosen by authority order (EP, WO, US, ...). Duplicate checks, citation blocking and the exclusion of PaECTER's training and validation data all compare families. New data from a newer PATSTAT edition is not an exact reproduction of the old testset.
 
-**First, build one file containing eligible candidate choices and text for the selected query pool:**
+If the connection to MySQL keeps dropping, lower `citation_batch_size` (e.g. to 2000); this does not change the output.
 
-~~~sh
-python -m pip install -r requirements-data.txt
-python _01_get_patent_citations.py
-~~~
+Check your PATSTAT licence before distributing generated titles or abstracts.
 
-The builder randomly selects **`query_pool_size` potential EP query families
-before looking up citations**, using `pool_seed`. Positives and hard negatives
-can be patents outside that query sample. Easy-negative candidates are cited
-patents from those query sources plus an independent random sample of
-`easy_pool_size` EP families drawn from the full eligible-year cohort. This
-broader easy pool is sampled, rather than an exhaustive pool of every cited
-patent in the cohort. The English text, year, CPC and citation-exclusion rules
-still apply.
+## 2. Setup on MPCDF (once per user)
 
-The initial pool is not guaranteed to yield `query_count` eligible queries. If
-necessary, increase `query_pool_size` and rebuild. Set both pool sizes to 0 to
-process the full cohort.
-
-The output is `candidates_file`. It contains three
-DataFrames, all keyed by DOCDB family ID: query rows with all positive/hard
-options and direct-citation exclusions; shared easy-negative possibilities with
-their years/CPC sections; and the publication number, English title and abstract
-of each family. It also lists the excluded training/validation families.
-
-To exclude the original training and validation applications, list their CSV
-files in `config.toml`:
-
-~~~toml
-[data]
-exclude_paths = ["data/exclusions/training.csv", "data/exclusions/validation.csv"]
-~~~
-
-These are the `paecter-data` CSVs (`10_sample/training.csv` and
-`validation.csv`), with headers and numeric application IDs in every column.
-They are not public, so place them under `data/exclusions/`, which Git ignores.
-The builder maps every listed application to its DOCDB family through TLS201 and
-prints how many applications it found in the configured PATSTAT edition. The
-sampler then removes those families from queries and every candidate type and
-rechecks eligibility. Rebuild the candidate file after changing `exclude_paths`.
-An empty list disables the exclusion.
-
-The builder filters and deduplicates IDs before joining. Database operations are
-SELECT-only. Requested IDs are passed as a JSON parameter and used inside the
-SELECT via MySQL 8's JSON_TABLE function; this does not create a database table.
-Direct and second-level citation requests contain at most `citation_batch_size`
-publication IDs each, also respecting the server's packet limit. These small
-requests are buffered before pandas converts their rows, and progress is printed
-after every batch. Title, publication-number and CPC lookups are also batched.
-Family-member and abstract lookups remain bulk reads, with streamed results, to
-avoid repeatedly scanning tables that lack suitable indexes. No personal schema,
-staging table or database write permission is required.
-
-Connection-loss errors are retried up to three times, reconnecting and clearing
-the invalid transaction before each retry. Only the failed query/batch is read
-again; partial rows from a failed attempt are discarded. Completed batches stay
-in memory during the run. Ctrl+C and SQL errors such as invalid syntax or missing
-permissions are not retried. Persistent server/network failures can still stop
-the build. English abstract availability is checked before one text application
-per family is chosen and its title and abstract are read.
-
-If the connection keeps dropping, lower `citation_batch_size`, for example to
-2000. This does not change the output.
-
-This is a fresh build each time. Old SQLite files and intermediate CSVs are
-not used. The final file is replaced only after the build succeeds.
-All available positive and hard choices for the selected queries remain in the file; the shared
-easy-negative table avoids repeating every easy choice for every query.
-
-**Second, sample locally without MySQL:**
-
-~~~sh
-python _02_sample_test_patents.py
-~~~
-
-The sampler needs pandas, the candidate file, and the preparation scripts. It needs
-neither .env nor a database connection. It writes `test_file` from the
-`[testset]` block, with one query, five positives and 25 negatives per line.
-Each document has `docdb_family_id`, `publication_number` (the earliest
-publication of the application whose text is used), `title` and `abstract`.
-Query texts and candidates are deduplicated. Changing `query_count` or `seed`
-never runs the database extraction again. Candidate files from before the
-switch to family IDs are rejected; rebuild them with make build-candidates.
-
-Make equivalents are **make build-candidates**, **make sample-data** and
-**make prepare-data** to run both stages. There is no third preparation script.
-Running make with no target shows the available commands. make sample-data
-checks for the candidate file and never runs the builder. make prepare-data
-explicitly runs a fresh build and sampling.
-
-The benchmark targets read `test_file` from `config.toml` too. To benchmark a
-different sample, change `[testset]` and rerun sampling and benchmarking. Result
-files are named by model only, so a new run replaces the previous results.
-make submit-patent passes the test file to each Slurm job when it is submitted,
-so editing `config.toml` afterward does not affect queued jobs.
-
-Both benchmark readers consume the sampler's UTF-8 JSONL, not the .pkl file.
-Model download, evaluation loops and Slurm Make targets require a Bash shell
-(for example, Git Bash on Windows). Direct Python preparation commands also
-work from PowerShell.
-
-Generated data and credentials are ignored by Git. Check your PATSTAT licence
-before distributing generated titles or abstracts.
-
-### Step 2: Download all models
-
-Run:
+Log in to Raven:
 
 ```sh
+ssh -m hmac-sha2-512 ${USERNAME}@gate1.mpcdf.mpg.de
+ssh raven
+```
+
+To clone via SSH, Raven needs its own SSH key registered with GitHub (once per user). Generate it (Enter accepts the default path, passphrase optional) and print the public key:
+
+```sh
+ssh-keygen -t ed25519 -C "${USER}@raven"
+cat ~/.ssh/id_ed25519.pub
+```
+
+Add it to your personal GitHub profile (not the organisation's settings): profile picture → *Settings → SSH and GPG keys → New SSH key*, choose *Key type: Authentication Key*, and paste the printed line.
+The following line confirms that it works:
+
+```sh
+ssh -T git@github.com   # "Hi <user>! You've successfully authenticated ..."
+```
+
+Then clone the repo:
+
+```sh
+cd ~/PROJECTS
+git clone git@github.com:max-planck-innovation-competition/patents-to-patents.git
+cd patents-to-patents
+```
+
+Alternatively, clone via `https://github.com/max-planck-innovation-competition/patents-to-patents.git` and enter a GitHub personal access token (*Settings → Developer settings*) as the password.
+
+Raven only gets what is pushed to GitHub, so commit and push local changes first.
+
+Create the Python environment in `.venv` inside the repo (gitignored):
+
+```sh
+module load python-waterboa/2025.06
+python3 --version   # 3.13.5
+python3 -m venv .venv
+source .venv/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+Download the models into `pretrained_models/` (gitignored) from Hugging Face, with the environment still active:
+
+```sh
+module load git-lfs
 make download-pretrained-models
 ```
 
-This downloads every enabled model entry to `pretrained_models/`. Git LFS is needed for the model weights. The SPECTER2 base and proximity entries have separate base-model downloads, as in the publication benchmark. The proximity adapter is downloaded when that model runs.
+Models already present are skipped, so after adding a model to `models_config.yaml` the same command fetches only the new one. If a download was interrupted, delete that model's folder and run it again. The SPECTER2 proximity adapter is downloaded when that model runs.
 
-### Step 3: Run tests
+## 3. Benchmark on MPCDF
 
-To run all models locally, one after another:
+Upload the test data to MPCDF (the folder does not exist after cloning, so create it first with `mkdir -p ~/PROJECTS/patents-to-patents/data/patent_test` on Raven):
 
 ```sh
-make test-patent
+export USERNAME=your_username
+scp -C -o MACs=hmac-sha2-512 \
+    -o ProxyJump=${USERNAME}@gate1.mpcdf.mpg.de \
+    ./data/patent_test/split_test.jsonl \
+    ${USERNAME}@raven.mpcdf.mpg.de:~/PROJECTS/patents-to-patents/data/patent_test/
 ```
 
-To submit the model runs as Slurm jobs instead:
+In every new login, load the Python module and activate the environment before running Make:
 
 ```sh
-make submit-patent PYTHON=/absolute/path/to/python
-squeue --me
+ssh -m hmac-sha2-512 ${USERNAME}@gate1.mpcdf.mpg.de
+ssh raven
+cd ~/PROJECTS/patents-to-patents
+module load python-waterboa/2025.06
+source .venv/bin/activate
 ```
 
-This submits one CPU job for BM25 and one GPU job per enabled model entry. Each model job runs both CLS and mean pooling. Check that all jobs have finished before generating tables. Edit the Slurm resource settings in `jobs/test_model.sh` and `jobs/test_bm25.sh` for your cluster if needed.
-
-## Results
-
-Results are stored under `output/ranking/`, with `cls/`, `mean/` and `bm25/` subfolders. The evaluator writes an aggregate CSV and a per-query CSV for each model and pooling method.
-
-To generate CSV and LaTeX tables:
+Then submit the jobs. `PYTHON` is passed to the SLURM jobs, so give the environment's Python by its absolute path; no container is needed:
 
 ```sh
+make submit-patent PYTHON="$PWD/.venv/bin/python"   # one SLURM job for BM25 (CPU) and one per model (CLS and mean pooling, GPU)
+```
+
+Check the status regularly, and generate the tables once all jobs are done:
+
+```sh
+squeue --me        # done when only the header is left (ST: PD = pending, R = running)
+sacct -X -S today --format=JobID,JobName%28,State,Elapsed   # all jobs should be COMPLETED
 make tables
 ```
 
-The tables are saved under `output/table/`. They include CLS and mean columns for each metric. BM25 results remain in their separate folder and are not included in the model table, as in the publication benchmark.
+Job logs are in `logs/test_model/`. Each job receives the test-file path when it is submitted, so editing `config.toml` afterwards does not affect queued jobs. Adjust the SLURM resources in `jobs/test_model.sh` and `jobs/test_bm25.sh` if needed.
 
-## Source Files
+Without SLURM, `make test-patent` runs BM25 and all models one after another on the local machine (Make needs a Bash shell, e.g. Git Bash on Windows).
 
-The benchmark files come from [cross-corpus_testing](https://github.com/max-planck-innovation-competition/cross-corpus_testing), using the standalone structure and current model settings from [publications-to-publications](https://github.com/max-planck-innovation-competition/publications-to-publications).
+### Results
 
-- `src/models/reranking_evaluator.py` is copied unchanged.
-- `test_model.py`, `test_bm25.py`, `main.py`, model configuration and the Slurm script are copied from the publication repo, with patent wording where needed.
-- `generate_benchmark_table.py` keeps the table formatting and calculations; the three SciRepEval datasets and their average are removed.
-- `Makefile` keeps the download, local evaluation, Slurm and table commands. Patent preparation replaces the Hugging Face dataset commands.
-- The two preparation scripts adapt EP selection, English substitution, citation sampling and text deduplication from `paecter-data`.
-  Documents are identified by DOCDB family instead of application ID.
-- `dbutil.py` provides the PATSTAT connection and read-only filtered-ID joins.
+| Path | Content |
+| --- | --- |
+| `output/ranking/{cls,mean,bm25}/` | Per model: aggregate scores (`..._results.csv`) and per-query scores (`..._whole_sample_results.csv`) |
+| `output/table/benchmark_results_table.tex` | LaTeX table, CLS and mean pooling (without BM25) |
+| `output/table/benchmark_results_table_patent.csv` | Same table as CSV |
 
-The preparation scripts no longer need Stata, Windows data paths, a fixed 2023 PATSTAT database or generation of the full training set. Sampling corrections are commented where they occur. The benchmark metrics and pooling logic are unchanged.
+Result files are named by model only, so a new run replaces the previous results. The committed results are the published numbers.
+
+## Models
+
+`models_config.yaml` is the single source of truth for the models. Each entry has:
+
+- `huggingface_id`: repository to download from
+- `display_name`: name in tables
+- `directory_name`: folder in `pretrained_models/` and key in result file names
+- optional `normalize` (L2-normalize embeddings), `q_text`/`doc_text` (prefixes for query and candidate texts, e.g. `query: ` and `passage: ` for E5), `adapter` (SPECTER2 + proximity loads `allenai/specter2` on `allenai/specter2_base`) and `enabled`
+
+The order of entries defines the row order of the tables and the order of job submission. After changing the file, regenerate `models.mk` with `make generate-makefile-models`.
+
+PubPaECTER is disabled because it is not on Hugging Face. To include it, place its files in `pretrained_models/pubpaecter/`, set `enabled: true` and regenerate `models.mk`.
