@@ -1,16 +1,19 @@
 """Stage 1: filter PATSTAT matches and save one candidate file for local sampling."""
 
+import re
 from random import Random
 
 import pandas as pd
 from dotenv import dotenv_values
+from huggingface_hub import hf_hub_download
 from sqlalchemy import URL, create_engine
 
 from config import BASE_PATH, CANDIDATE_FORMAT, CONFIG_PATH, load_settings
-from dbutil import read_for_ids, read_sql
+from dbutil import read_for_ids, read_for_publications, read_sql
 
 ARTIFICIAL = 900_000_000
 AUTHORITY_ORDER = ["EP", "WO", "US", "GB", "CA", "AU", "DE", "CN", "TW", "KR", "FR", "JP"]
+PUBLICATION_NUMBER = re.compile(r"([A-Z]{2})(\S+?)([A-Z][0-9]?)")
 
 
 def get_ep_patents(connection, schema, year_min, year_max):
@@ -147,27 +150,41 @@ def earliest_publication_numbers(publications):
     return pd.DataFrame({"appln_id": publications["appln_id"], "publication_number": number})
 
 
-def read_excluded_applications(paths):
-    """Read every numeric application ID from the training/validation CSV files."""
-    excluded = set()
-    for path in paths:
-        values = pd.read_csv(path).to_numpy().ravel()
-        excluded.update(int(value) for value in values if pd.notna(value))
-    return excluded
+def read_exclusions(dataset, revision, files):
+    """Publication numbers in PaECTER's training/validation files at the pinned dataset commit."""
+    numbers = set()
+    for file in files:
+        # Downloaded on the first run, then read from the Hugging Face cache.
+        path = hf_hub_download(dataset, file, repo_type="dataset", revision=revision)
+        numbers.update(pd.read_json(path, lines=True, dtype=str).to_numpy().ravel())
+    return numbers
 
 
-def get_excluded_families(connection, schema, applications):
-    """Map the excluded applications to their DOCDB families."""
-    if not applications:
+def get_excluded_families(connection, schema, numbers):
+    """Map the excluded publication numbers to their DOCDB families."""
+    if not numbers:
         print("No training/validation exclusions supplied; this is not a verified held-out testset.")
         return []
-    found = read_for_ids(connection, f"""
-        SELECT a.appln_id, a.docdb_family_id
-        FROM {{ids}} r JOIN {schema}.tls201_appln a ON a.appln_id=r.id
-    """, applications, "Reading families of excluded applications", batch_size=50000)
+    parsed = [match.groups() for match in map(PUBLICATION_NUMBER.fullmatch, numbers) if match]
+    # Our MySQL import of PATSTAT lost the leading zeros of some numbers (EP227108A2 next to
+    # EP0227108B1; the EPO's raw files have 0227108), so try both spellings.
+    spellings = lambda auth, nr, kind: {(auth, nr, kind), (auth, nr.lstrip("0") or nr, kind)}
+    keys = {key for number in parsed for key in spellings(*number)}
+    # The TLS211 columns' own collation: avoids a collation mix and keeps their index usable.
+    found = read_for_publications(connection, f"""
+        SELECT r.auth, r.nr, r.kind, a.docdb_family_id
+        FROM {{ids}} r
+        JOIN {schema}.tls211_pat_publn p ON p.publn_auth=r.auth COLLATE utf8mb4_unicode_ci
+            AND p.publn_nr=r.nr COLLATE utf8mb4_unicode_ci AND p.publn_kind=r.kind COLLATE utf8mb4_unicode_ci
+        JOIN {schema}.tls201_appln a ON a.appln_id=p.appln_id
+    """, keys, "Reading families of excluded publications", batch_size=50000)
     families = sorted({int(value) for value in found["docdb_family_id"]})
-    print(f"Excluding {len(families):,} families of {found['appln_id'].nunique():,}/{len(applications):,} "
-          "training/validation applications found in PATSTAT", flush=True)
+    found_keys = set(found[["auth", "nr", "kind"]].itertuples(index=False, name=None))
+    matched = sum(bool(spellings(*number) & found_keys) for number in parsed)
+    print(f"Excluding {len(families):,} families of {matched:,}/{len(numbers):,} training/validation "
+          "publication numbers found in PATSTAT", flush=True)
+    if not families:
+        raise ValueError("None of the excluded publication numbers were found in PATSTAT")
     return families
 
 
@@ -181,7 +198,8 @@ if __name__ == "__main__":
         raise ValueError("config.toml: query_pool_size and easy_pool_size must be nonnegative (0 means all)")
     schema = settings["patstat_schema"]
     print(f"Using PATSTAT database: {schema}", flush=True)
-    excluded_applications = read_excluded_applications(settings["exclude_paths"])
+    excluded_numbers = read_exclusions(settings["paecter_dataset"], settings["paecter_revision"],
+                                       settings["exclude_files"])
     credentials = dotenv_values(BASE_PATH / ".env")
     url = URL.create("mysql+pymysql", username=credentials["MYSQL_USER"],
                      password=credentials["MYSQL_PASSWORD"], host=credentials["MYSQL_HOST"],
@@ -189,7 +207,7 @@ if __name__ == "__main__":
     engine = create_engine(url, connect_args={"connect_timeout": 15},
                            isolation_level="AUTOCOMMIT", pool_pre_ping=True)
     with engine.connect() as connection:
-        excluded = get_excluded_families(connection, schema, excluded_applications)
+        excluded = get_excluded_families(connection, schema, excluded_numbers)
         print("Reading EP A1/A2 publications", flush=True)
         ep = get_ep_patents(connection, schema, settings["year_min"], settings["year_max"])
         total_families = len(ep)

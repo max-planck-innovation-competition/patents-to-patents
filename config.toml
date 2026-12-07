@@ -10,11 +10,15 @@ query_pool_size = 150000
 easy_pool_size = 50000
 # Maximum publication IDs per citation request.
 citation_batch_size = 10000
-# CSVs of training/validation application IDs to exclude from the testset.
-# The builder maps them to DOCDB families; rebuild after changing them.
-exclude_paths = [
-    "data/exclusions/training.csv",
-    "data/exclusions/validation.csv",
+# PaECTER training/validation publication numbers to exclude from the testset,
+# downloaded from this Hugging Face dataset at the pinned commit. The builder
+# maps them to DOCDB families; rebuild after changing them. An empty
+# exclude_files list disables the exclusion.
+paecter_dataset = "mpi-inno-comp/paecter_dataset"
+paecter_revision = "26ba2503ef05d28ce38a4f0cd74d02117970ddaf"
+exclude_files = [
+    "train_validation_set/training.jsonl",
+    "train_validation_set/validation.jsonl",
 ]
 
 [testset]

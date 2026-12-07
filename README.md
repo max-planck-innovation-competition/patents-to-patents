@@ -26,7 +26,7 @@ Requirements:
   MYSQL_PASSWORD=
   ```
 - The PATSTAT schema named by `patstat_schema` in `config.toml` (e.g. `patstat_s26`), with tables TLS201, TLS202, TLS203, TLS211, TLS212, TLS215 and TLS225. The scripts only run SELECTs.
-- PaECTER's training and validation applications, listed in `exclude_paths` in `config.toml`: the `paecter-data` CSVs `10_sample/training.csv` and `validation.csv` with numeric application IDs. They are not public; place them in `data/exclusions/`. Without them, the testset is **not verified as held out from model training**.
+- Internet access to Hugging Face on the first run. The first script downloads PaECTER's training and validation data, `training.jsonl` and `validation.jsonl` from the public [PaECTER dataset](https://huggingface.co/datasets/mpi-inno-comp/paecter_dataset), with the publication numbers of every query, positive and negative. `config.toml` pins the dataset commit (`paecter_revision`) and lists the files (`exclude_files`). They are cached in the Hugging Face cache (`~/.cache/huggingface/hub` by default) and reused afterwards. With an empty `exclude_files`, the testset is **not verified as held out from model training**.
 
 Run (or `make prepare-data`):
 
@@ -40,7 +40,7 @@ python _02_sample_test_patents.py    # local, pandas only: sample the test cases
 | `data/patent_test/patent_candidates.pkl` | All eligible queries with their positive and hard-negative choices, a shared easy-negative table, the texts, and the excluded families |
 | `data/patent_test/split_test.jsonl` | **Test data**: one line per query with `query`, `pos`, `neg`, each item having `docdb_family_id`, `publication_number`, `title`, `abstract` |
 
-The first script needs the database and is a full rebuild each time; it replaces its output only when it succeeds. The second needs neither `.env` nor a database, so changing `query_count` or `seed` only requires rerunning it (`make sample-data`). Rebuild the candidate file after changing anything in `[data]`, including `exclude_paths`.
+The first script needs the database and is a full rebuild each time; it replaces its output only when it succeeds. The second needs neither `.env` nor a database, so changing `query_count` or `seed` only requires rerunning it (`make sample-data`). Rebuild the candidate file after changing anything in `[data]`, including the PaECTER exclusion settings.
 
 All parameters (PATSTAT edition, years, pool sizes, seeds, number of queries) and paths are set in `config.toml`, which the benchmark also reads. None can be passed on the command line, so commit changes to `config.toml` together with the results they produced.
 
@@ -58,11 +58,11 @@ The sampling follows the patent procedure in [paecter-data](https://github.com/m
 - Negatives never include the query or its direct citations, and no candidate repeats.
 - Query texts are unique, and a case is skipped if any two of its 31 texts are the same. Texts are compared after Unicode (NFKC) normalization, ignoring case and whitespace.
 
-Unlike `paecter-data`, documents are identified by DOCDB family rather than application. Each family has one text: its focal EP application if that has an English title and abstract, otherwise the English member chosen by authority order (EP, WO, US, ...). Duplicate checks, citation blocking and the exclusion of PaECTER's training and validation data all compare families. New data from a newer PATSTAT edition is not an exact reproduction of the old testset.
+Unlike `paecter-data`, documents are identified by DOCDB family rather than application. Each family has one text: its focal EP application if that has an English title and abstract, otherwise the English member chosen by authority order (EP, WO, US, ...). Duplicate checks, citation blocking and the exclusion of PaECTER's training and validation data all compare families. For the exclusion, the first script splits each publication number into authority, number and kind code (e.g. `EP1512883A1`), finds it in TLS211 (also without leading zeros, because our MySQL import of PATSTAT lost them for some numbers, e.g. `EP227108A2` next to `EP0227108B1`, while the EPO's files have `0227108`) and excludes the whole DOCDB family; it prints how many numbers it found in the configured PATSTAT edition. The numbers come from PATSTAT 2023, so a few may be missing from a newer edition. New data from a newer PATSTAT edition is not an exact reproduction of the old testset.
 
 If the connection to MySQL keeps dropping, lower `citation_batch_size` (e.g. to 2000); this does not change the output.
 
-Check your PATSTAT licence before distributing generated titles or abstracts.
+Check your PATSTAT license before distributing generated titles or abstracts.
 
 ## 2. Setup on MPCDF (once per user)
 

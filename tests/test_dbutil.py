@@ -47,6 +47,26 @@ class DatabaseReadTests(unittest.TestCase):
         self.assertEqual(result["id"].tolist(), list(range(7)))
         self.assertIn("batch 3/3: 7/7 IDs", output.getvalue())
 
+    def test_publication_keys_are_sent_as_bounded_json_triples(self):
+        batches = []
+
+        def fetch(statement, connection, params=None, **kwargs):
+            sql = str(statement)
+            self.assertIn("auth VARCHAR(2) PATH '$[0]'", sql)
+            self.assertIn("kind VARCHAR(2) PATH '$[2]'", sql)
+            keys = json.loads(params["requested_ids"])
+            batches.append(keys)
+            return pd.DataFrame(keys, columns=["auth", "nr", "kind"])
+
+        keys = [("US", "5016490", "A"), ("EP", "1512883", "A1"), ("EP", "1512883", "A1"), ("GB", "986327", "A")]
+        # 192 bytes at 96 per key allow two keys per batch.
+        with patch("dbutil.pd.read_sql", side_effect=fetch), contextlib.redirect_stdout(io.StringIO()):
+            result = dbutil.read_for_publications(self.connection(packet_size=192),
+                                                  "SELECT r.auth, r.nr, r.kind FROM {ids} r", keys,
+                                                  batch_size=10)
+        self.assertEqual(batches, [[["EP", "1512883", "A1"], ["GB", "986327", "A"]], [["US", "5016490", "A"]]])
+        self.assertEqual(len(result), 3)
+
     def test_retry_preserves_completed_batches(self):
         connection = self.connection()
         batches = []

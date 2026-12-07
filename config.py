@@ -15,7 +15,6 @@ def load_settings(path=CONFIG_PATH):
         settings = tomllib.load(file)
     data, testset = settings["data"], settings["testset"]
     data["candidates_file"] = BASE_PATH / data["candidates_file"]
-    data["exclude_paths"] = [BASE_PATH / path for path in data["exclude_paths"]]
     testset["test_file"] = BASE_PATH / testset["test_file"]
     return settings
 

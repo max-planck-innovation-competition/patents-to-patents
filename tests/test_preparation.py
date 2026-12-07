@@ -95,6 +95,51 @@ class PreparationTests(unittest.TestCase):
             texts = builder.choose_family_texts(object(), "test", {7, 8, 9}, preferred=[80])
         self.assertEqual(dict(zip(texts["docdb_family_id"], texts["appln_id"])), {7: 72, 8: 80})
 
+    def test_exclusions_are_read_from_every_field_at_the_pinned_revision(self):
+        with tempfile.TemporaryDirectory() as directory:
+            training, validation = Path(directory) / "training.jsonl", Path(directory) / "validation.jsonl"
+            training.write_text('{"query": "EP1512883A1", "pos": "GB986327A", "neg": "DE3620993A1"}\n'
+                                '{"query": "EP1512883A1", "pos": "GB986327A", "neg": "WO0001979A1"}\n',
+                                encoding="utf-8")
+            validation.write_text('{"query": "EP1733650A1", "pos": "US6557938B1", "neg": "US5016490A"}\n',
+                                  encoding="utf-8")
+            cached = {"a/training.jsonl": str(training), "a/validation.jsonl": str(validation)}
+            with patch.object(builder, "hf_hub_download",
+                              side_effect=lambda repo, file, **kwargs: cached[file]) as download:
+                numbers = builder.read_exclusions("org/dataset", "abc123", list(cached))
+                self.assertEqual(builder.read_exclusions("org/dataset", "abc123", []), set())
+        self.assertEqual(numbers, {"EP1512883A1", "GB986327A", "DE3620993A1", "WO0001979A1",
+                                   "EP1733650A1", "US6557938B1", "US5016490A"})
+        download.assert_called_with("org/dataset", "a/validation.jsonl", repo_type="dataset", revision="abc123")
+        self.assertEqual(download.call_count, 2)
+
+    def test_excluded_publication_numbers_map_to_families(self):
+        requested = []
+
+        def read_publications(connection, query, keys, label="", **kwargs):
+            requested.append(set(keys))
+            self.assertIn("COLLATE utf8mb4_unicode_ci", query)
+            # Two members of family 7 and one of family 9; US0000000A is not in PATSTAT;
+            # PATSTAT holds EP0227108A2 without its leading zero.
+            return pd.DataFrame([("EP", "1512883", "A1", 7), ("GB", "986327", "A", 7),
+                                 ("DE", "102004043205", "A1", 9), ("EP", "227108", "A2", 11)],
+                                columns=["auth", "nr", "kind", "docdb_family_id"])
+
+        numbers = {"EP1512883A1", "GB986327A", "DE102004043205A1", "US0000000A", "EP0227108A2",
+                   "not a number"}
+        with patch.object(builder, "read_for_publications", side_effect=read_publications), \
+                patch("sys.stdout"):
+            families = builder.get_excluded_families(object(), "test", numbers)
+            self.assertEqual(builder.get_excluded_families(object(), "test", set()), [])
+        self.assertEqual(families, [7, 9, 11])
+        self.assertEqual(requested, [{("EP", "1512883", "A1"), ("GB", "986327", "A"),
+                                      ("DE", "102004043205", "A1"), ("US", "0000000", "A"),
+                                      ("EP", "0227108", "A2"), ("EP", "227108", "A2")}])
+        empty = pd.DataFrame(columns=["auth", "nr", "kind", "docdb_family_id"])
+        with patch.object(builder, "read_for_publications", return_value=empty), patch("sys.stdout"):
+            with self.assertRaisesRegex(ValueError, "None of the excluded"):
+                builder.get_excluded_families(object(), "test", {"EP1512883A1"})
+
     def test_family_members_count_once_and_are_blocked_across_roles(self):
         ep, direct, indirect = fixture(return_inputs=True)
         population, easy, hard = builder.prepare_matches(ep, direct, indirect, USABLE)

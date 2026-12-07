@@ -49,22 +49,37 @@ def read_sql(query, connection, *, params=None, label="Reading matches", stream=
 
 def read_for_ids(connection, query, ids, label="Reading matches", *, batch_size=None):
     """Bound indexed queries by ID count; keep unindexed joins in bulk by default."""
+    ids = sorted({int(value) for value in ids if pd.notna(value)})
+    return _read_for_values(connection, query, ids, "id BIGINT PATH '$'",
+                            "CAST(NULL AS UNSIGNED) AS id", 24, label, batch_size)
+
+
+def read_for_publications(connection, query, publications, label="Reading publications", *, batch_size=None):
+    """Like read_for_ids, but {ids} becomes a relation r(auth, nr, kind) of publication keys."""
+    publications = sorted({tuple(map(str, key)) for key in publications})
+    columns = ", ".join(f"{name} VARCHAR({size}) PATH '$[{i}]'"
+                        for i, (name, size) in enumerate([("auth", 2), ("nr", 32), ("kind", 2)]))
+    empty = ", ".join(f"CAST(NULL AS CHAR) AS {name}" for name in ("auth", "nr", "kind"))
+    return _read_for_values(connection, query, publications, columns, empty, 96, label, batch_size)
+
+
+def _read_for_values(connection, query, ids, columns, empty_columns, value_bytes, label, batch_size):
+    """Send sorted, distinct IDs as JSON batches bounded by the server's packet limit."""
     if batch_size is not None and batch_size < 1:
         raise ValueError("batch_size must be positive")
-    ids = sorted({int(value) for value in ids if pd.notna(value)})
     if not ids:
-        empty = "(SELECT CAST(NULL AS UNSIGNED) AS id WHERE 1=0)"
+        empty = f"(SELECT {empty_columns} WHERE 1=0)"
         return read_sql(query.replace("{ids}", empty), connection, label=label)
     print(f"{label}: {len(ids):,} distinct IDs", flush=True)
     started = perf_counter()
     # JSON_TABLE is part of this SELECT, not a CREATE TABLE operation.
-    relation = "JSON_TABLE(:requested_ids, '$[*]' COLUMNS(id BIGINT PATH '$'))"
+    relation = f"JSON_TABLE(:requested_ids, '$[*]' COLUMNS({columns}))"
     statement = text(query.replace("{ids}", relation))
     packet_size = int(_retry_select(connection, lambda: connection.execute(text(
         "SELECT @@max_allowed_packet")).scalar(), "Reading MySQL packet limit"))
     # Do not multiply full scans of the unindexed family/abstract tables.
     stream = batch_size is None
-    batch_size = min(batch_size or len(ids), max(1, packet_size // 24))
+    batch_size = min(batch_size or len(ids), max(1, packet_size // value_bytes))
     batch_count = (len(ids) + batch_size - 1) // batch_size
     print(f"  {batch_count:,} batches, at most {batch_size:,} IDs each", flush=True)
     frames = []
