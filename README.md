@@ -37,8 +37,8 @@ python _02_sample_test_patents.py    # local, pandas only: sample the test cases
 
 | File | Content |
 | --- | --- |
-| `data/patent_test/patent_candidates.pkl` | All eligible queries with their positive and hard-negative choices, a shared easy-negative table, the texts, and the excluded families |
-| `data/patent_test/split_test.jsonl` | **Test data**: one line per query with `query`, `pos`, `neg`, each item having `docdb_family_id`, `publication_number`, `title`, `abstract` |
+| `data/patent_candidates.pkl` | All eligible queries with their positive and hard-negative choices, a shared easy-negative table, the texts, and the excluded families |
+| `data/split_test.jsonl` | **Test data**: one line per query with `query`, `pos`, `neg`, each item having `docdb_family_id`, `publication_number`, `title`, `abstract` |
 
 The first script needs the database and is a full rebuild each time; it replaces its output only when it succeeds. The second needs neither `.env` nor a database, so changing `query_count` or `seed` only requires rerunning it (`make sample-data`). Rebuild the candidate file after changing anything in `[data]`, including the PaECTER exclusion settings.
 
@@ -121,14 +121,14 @@ Models already present are skipped, so after adding a model to `models_config.ya
 
 ## 3. Benchmark on MPCDF
 
-Upload the test data to MPCDF (the folder does not exist after cloning, so create it first with `mkdir -p ~/PROJECTS/patents-to-patents/data/patent_test` on Raven):
+Upload the test data to MPCDF (the folder does not exist after cloning, so create it first with `mkdir -p ~/PROJECTS/patents-to-patents/data` on Raven):
 
 ```sh
 export USERNAME=your_username
 scp -C -o MACs=hmac-sha2-512 \
     -o ProxyJump=${USERNAME}@gate1.mpcdf.mpg.de \
-    ./data/patent_test/split_test.jsonl \
-    ${USERNAME}@raven.mpcdf.mpg.de:~/PROJECTS/patents-to-patents/data/patent_test/
+    ./data/split_test.jsonl \
+    ${USERNAME}@raven.mpcdf.mpg.de:~/PROJECTS/patents-to-patents/data/
 ```
 
 In every new login, load the Python module and activate the environment before running Make:
