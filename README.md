@@ -155,7 +155,7 @@ sacct -X -S today --format=JobID,JobName%28,State,Elapsed   # all jobs should be
 make tables
 ```
 
-Job logs are in `logs/test_model/`. Each job receives the test-file path when it is submitted, so editing `config.toml` afterwards does not affect queued jobs. Adjust the SLURM resources in `jobs/test_model.sh` and `jobs/test_bm25.sh` if needed.
+Job logs are in `logs/test_model/`. Each job reads the test-file path from `config.toml` when it starts, so do not change `config.toml` (or pull changes to it) while jobs are queued or running. Adjust the SLURM resources in `jobs/test_model.sh` and `jobs/test_bm25.sh` if needed.
 
 Without SLURM, `make benchmark` runs BM25 and all models one after another on the local machine (Make needs a Bash shell, e.g. Git Bash on Windows).
 

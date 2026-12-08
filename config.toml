@@ -1,6 +1,7 @@
 [directories]
 candidates_file = "data/candidates.pkl"
 target_file = "data/patents_to_patents.jsonl"
+output_dir = "output"
 
 [datasets]
 # PaECTER training/validation publication numbers to exclude from the testset,

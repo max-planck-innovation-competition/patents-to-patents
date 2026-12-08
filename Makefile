@@ -66,7 +66,7 @@ check-models:
 	done
 
 test-bm25: check-data
-	"$(PYTHON)" -m src.main test-bm25 --test-dataset-path "$(TEST_PATH)"
+	"$(PYTHON)" -m src.main test-bm25
 
 benchmark: check-data check-models
 	@$(MAKE) test-bm25
@@ -74,7 +74,6 @@ benchmark: check-data check-models
 		for pooling in cls mean; do \
 			"$(PYTHON)" -m src.main test-ranking \
 				--test-model-path "$(PRETRAINED_DIR)/$$model" \
-				--test-dataset-path "$(TEST_PATH)" \
 				--pooling "$$pooling"; \
 		done; \
 	done
@@ -85,11 +84,11 @@ test: check-data check-models
 	@mkdir -p "$(LOG_DIR)"
 	sbatch --job-name="test-bm25" \
 		--output="$(LOG_DIR)/test-bm25_%j.out" \
-		jobs/test_bm25.sh "$(TEST_PATH)" "$(PYTHON)"
+		jobs/test_bm25.sh "$(PYTHON)"
 	@set -e; for model in $(MODELS); do \
 		sbatch --job-name="test-$$model" \
 			--output="$(LOG_DIR)/test-$${model}_%j.out" \
-			jobs/test_model.sh "$$model" "$(TEST_PATH)" "$(PYTHON)"; \
+			jobs/test_model.sh "$$model" "$(PYTHON)"; \
 	done
 
 table:

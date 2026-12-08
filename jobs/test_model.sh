@@ -7,15 +7,14 @@
 set -euo pipefail
 
 MODEL_NAME=$1
-TEST_DATA_PATH=$2
-PYTHON=$3
+PYTHON=$2
 PROJECT_ROOT=$SLURM_SUBMIT_DIR
 
+# The test data path is read from config.toml
 cd "$PROJECT_ROOT"
 
 for pooling in cls mean; do
     srun "$PYTHON" -m src.main test-ranking \
         --test-model-path "$PROJECT_ROOT/pretrained_models/$MODEL_NAME" \
-        --test-dataset-path "$TEST_DATA_PATH" \
         --pooling "$pooling"
 done

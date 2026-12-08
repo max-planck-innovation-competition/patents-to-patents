@@ -85,7 +85,7 @@ def test(test_data_path: str):
     :param test_data_path: the path to the test data
     :return: None
     """
-    OUTPUT_PATH: str = f"{config.Config.OUTPUT_PATH}/ranking/bm25/"
+    OUTPUT_PATH: str = f"{config.OUTPUT_PATH.as_posix()}/ranking/bm25/"
     os.makedirs(OUTPUT_PATH, exist_ok=True)
 
     whole_sample_results_file_path = OUTPUT_PATH + 'bm25_whole_sample_results.csv'

@@ -3,15 +3,18 @@
 import argparse
 from pathlib import Path
 
+from src import config
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("test-ranking", "test-bm25"))
-    parser.add_argument("--test-dataset-path", required=True)
     parser.add_argument("--test-model-path")
     parser.add_argument("--pooling", choices=("cls", "mean"), default="cls")
     args = parser.parse_args()
 
-    dataset_path = Path(args.test_dataset_path)
+    # The test data path is read from config.toml
+    dataset_path = config.TEST_DATASET_PATH
     if dataset_path.suffix.lower() == ".pkl":
         parser.error("Benchmarking requires sampled JSONL; run make sample-data on the candidate .pkl first")
     if not dataset_path.is_file():
@@ -20,7 +23,7 @@ def main():
     if args.mode == "test-bm25":
         from src.models.test_bm25 import test as test_bm25
 
-        test_bm25(args.test_dataset_path)
+        test_bm25(dataset_path)
         return
 
     if not args.test_model_path:
@@ -35,7 +38,7 @@ def main():
     model_name = Path(args.test_model_path).name
     test_model_with_ranking(
         args.test_model_path,
-        args.test_dataset_path,
+        dataset_path,
         args.pooling,
         q_text=get_model_q_text(model_name),
         doc_text=get_model_doc_text(model_name),

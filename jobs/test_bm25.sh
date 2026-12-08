@@ -6,9 +6,9 @@
 
 set -euo pipefail
 
-TEST_DATA_PATH=$1
-PYTHON=$2
+PYTHON=$1
 
+# The test data path is read from config.toml
 cd "$SLURM_SUBMIT_DIR"
 
-srun "$PYTHON" -m src.main test-bm25 --test-dataset-path "$TEST_DATA_PATH"
+srun "$PYTHON" -m src.main test-bm25
