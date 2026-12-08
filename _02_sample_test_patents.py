@@ -79,17 +79,18 @@ def write_test_data(documents, samples, output_path):
 
 if __name__ == "__main__":
     config = load_settings(CONFIG_PATH)
-    settings, candidates_file = config["testset"], config["data"]["candidates_file"]
-    if settings["query_count"] < 1:
-        raise ValueError("config.toml: query_count must be positive")
-    if settings["test_file"].resolve() == candidates_file.resolve():
-        raise ValueError("config.toml: test_file must differ from candidates_file")
+    settings, directories = config["parameters"], config["directories"]
+    candidates_file, test_file = directories["candidates_file"], directories["target_file"]
+    if settings["n_queries"] < 1:
+        raise ValueError("config.toml: n_queries must be positive")
+    if test_file.resolve() == candidates_file.resolve():
+        raise ValueError("config.toml: target_file must differ from candidates_file")
     data = pd.read_pickle(candidates_file)
     if not isinstance(data, dict) or data.get("format") != CANDIDATE_FORMAT:
         raise ValueError(f"{candidates_file} was built by an older version of the builder. "
                          "Run make build-candidates again.")
     if not data["excluded"]:
         print("No training/validation exclusions supplied; this is not a verified held-out testset.")
-    samples = sample_test_patents(data, settings["query_count"], settings["seed"], data["excluded"])
-    write_test_data(data["documents"], samples, settings["test_file"])
-    print(f"Saved {len(samples):,} queries to {settings['test_file']}")
+    samples = sample_test_patents(data, settings["n_queries"], settings["seed"], data["excluded"])
+    write_test_data(data["documents"], samples, test_file)
+    print(f"Saved {len(samples):,} queries to {test_file}")

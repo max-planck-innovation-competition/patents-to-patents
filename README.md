@@ -25,7 +25,7 @@ Requirements:
   MYSQL_USER=
   MYSQL_PASSWORD=
   ```
-- The PATSTAT schema named by `patstat_schema` in `config.toml` (e.g. `patstat_s26`), with tables TLS201, TLS202, TLS203, TLS211, TLS212, TLS215 and TLS225. The scripts only run SELECTs.
+- The PATSTAT schema named by `[sql] schema` in `config.toml` (e.g. `patstat_s26`), with tables TLS201, TLS202, TLS203, TLS211, TLS212, TLS215 and TLS225. The scripts only run SELECTs.
 - Internet access to Hugging Face on the first run. The first script downloads PaECTER's training and validation data, `training.jsonl` and `validation.jsonl` from the public [PaECTER dataset](https://huggingface.co/datasets/mpi-inno-comp/paecter_dataset), with the publication numbers of every query, positive and negative. `config.toml` pins the dataset commit (`paecter_revision`) and lists the files (`exclude_files`). They are cached in the Hugging Face cache (`~/.cache/huggingface/hub` by default) and reused afterwards. With an empty `exclude_files`, the testset is **not verified as held out from model training**.
 
 Run (or `make prepare-data`):
@@ -40,7 +40,7 @@ python _02_sample_test_patents.py    # local, pandas only: sample the test cases
 | `data/candidates.pkl` | All eligible queries with their positive and hard-negative choices, a shared easy-negative table, the texts, and the excluded families |
 | `data/patents_to_patents.jsonl` | **Test data**: one line per query with `query`, `pos`, `neg`, each item having `docdb_family_id`, `publication_number`, `title`, `abstract` |
 
-The first script needs the database and is a full rebuild each time; it replaces its output only when it succeeds. The second needs neither `.env` nor a database, so changing `query_count` or `seed` only requires rerunning it (`make sample-data`). Rebuild the candidate file after changing anything in `[data]`, including the PaECTER exclusion settings.
+The first script needs the database and is a full rebuild each time; it replaces its output only when it succeeds. The second needs neither `.env` nor a database, so changing `n_queries` or `seed` only requires rerunning it (`make sample-data`). Rebuild the candidate file after changing `[sql] schema`, the PaECTER exclusion settings in `[datasets]`, or any of the candidate-file settings in `[parameters]` (everything except `n_queries` and `seed`).
 
 All parameters (PATSTAT edition, years, pool sizes, seeds, number of queries) and paths are set in `config.toml`, which the benchmark also reads. None can be passed on the command line, so commit changes to `config.toml` together with the results they produced.
 
@@ -50,7 +50,7 @@ The data preparation is tested with `python -m unittest discover -s tests` (the 
 
 The sampling follows the patent procedure in [paecter-data](https://github.com/max-planck-innovation-competition/paecter-data):
 
-- Queries are EP A1/A2 publications, one per DOCDB family, from `year_min` through `year_max`. The first script draws `query_pool_size` of them at random (`pool_seed`) before looking up citations. If fewer than `query_count` turn out eligible, increase `query_pool_size` and rebuild; 0 uses the full cohort.
+- Queries are EP A1/A2 publications, one per DOCDB family, from `year_min` through `year_max`. The first script draws `query_pool_size` of them at random (`pool_seed`) before looking up citations. If fewer than `n_queries` turn out eligible, increase `query_pool_size` and rebuild; 0 uses the full cohort.
 - Titles and abstracts are English, taken from an English family member if needed.
 - Positives are five cited patents in categories X/Y/I/A, with at least one X/Y/I; four X/Y/I and one A are preferred.
 - Easy negatives are patents cited elsewhere, with overlapping CPC sections and published between five years before and the year of the query. They come from the patents cited by the query pool plus `easy_pool_size` randomly drawn EP families.

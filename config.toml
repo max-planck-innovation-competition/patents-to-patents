@@ -1,15 +1,8 @@
-[data]
-patstat_schema = "patstat_a26"
+[directories]
 candidates_file = "data/candidates.pkl"
-year_min = 1985
-year_max = 2025
-pool_seed = 42
-# Random EP families before citation lookup; 0 uses all families.
-query_pool_size = 150000
-# Independent EP families supplying easy-negative candidates; 0 uses all.
-easy_pool_size = 50000
-# Maximum publication IDs per citation request.
-citation_batch_size = 10000
+target_file = "data/patents_to_patents.jsonl"
+
+[datasets]
 # PaECTER training/validation publication numbers to exclude from the testset,
 # downloaded from this Hugging Face dataset at the pinned commit. The builder
 # maps them to DOCDB families; rebuild after changing them. An empty
@@ -21,7 +14,15 @@ exclude_files = [
     "train_validation_set/validation.jsonl",
 ]
 
-[testset]
-query_count = 5000
+[parameters]
+year_min = 1985
+year_max = 2025
+query_pool_size = 150000  # random EP families drawn before citation lookup; 0 uses all
+easy_pool_size = 50000  # independent EP families supplying easy-negative candidates; 0 uses all
+pool_seed = 42
+n_queries = 5000
 seed = 42
-test_file = "data/patents_to_patents.jsonl"
+
+[sql]
+schema = "patstat_a26"
+citation_batch_size = 10000  # maximum publication IDs per citation request; does not change the output

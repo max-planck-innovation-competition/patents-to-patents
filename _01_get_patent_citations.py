@@ -189,17 +189,18 @@ def get_excluded_families(connection, schema, numbers):
 
 
 if __name__ == "__main__":
-    settings = load_settings(CONFIG_PATH)["data"]
+    config = load_settings(CONFIG_PATH)
+    settings, sql, datasets = config["parameters"], config["sql"], config["datasets"]
     if not 1 <= settings["year_min"] <= settings["year_max"] < 9999:
         raise ValueError("config.toml: require 1 <= year_min <= year_max < 9999")
-    if settings["citation_batch_size"] < 1:
+    if sql["citation_batch_size"] < 1:
         raise ValueError("config.toml: citation_batch_size must be positive")
     if settings["query_pool_size"] < 0 or settings["easy_pool_size"] < 0:
         raise ValueError("config.toml: query_pool_size and easy_pool_size must be nonnegative (0 means all)")
-    schema = settings["patstat_schema"]
+    schema = sql["schema"]
     print(f"Using PATSTAT database: {schema}", flush=True)
-    excluded_numbers = read_exclusions(settings["paecter_dataset"], settings["paecter_revision"],
-                                       settings["exclude_files"])
+    excluded_numbers = read_exclusions(datasets["paecter_dataset"], datasets["paecter_revision"],
+                                       datasets["exclude_files"])
     credentials = dotenv_values(BASE_PATH / ".env")
     url = URL.create("mysql+pymysql", username=credentials["MYSQL_USER"],
                      password=credentials["MYSQL_PASSWORD"], host=credentials["MYSQL_HOST"],
@@ -228,7 +229,7 @@ if __name__ == "__main__":
             JOIN {schema}.tls201_appln a ON a.appln_id=p.appln_id
             WHERE c.cited_pat_publn_id>0 AND c.cited_pat_publn_id<{ARTIFICIAL}
             GROUP BY c.pat_publn_id,c.cited_pat_publn_id,a.docdb_family_id,YEAR(a.earliest_publn_date)
-        """, citation_ids, "Reading direct citations", batch_size=settings["citation_batch_size"])
+        """, citation_ids, "Reading direct citations", batch_size=sql["citation_batch_size"])
         # Cheap early rejection; recheck after text selection.
         positives = direct[direct["XYI"].eq(1) | direct["A"].eq(1)]
         counts = positives.groupby("pat_publn_id").agg(n=("cited_family_id", "nunique"), xyi=("XYI", "max"))
@@ -244,7 +245,7 @@ if __name__ == "__main__":
             JOIN {schema}.tls201_appln a ON a.appln_id=p.appln_id
             WHERE c.cited_pat_publn_id>0 AND c.cited_pat_publn_id<{ARTIFICIAL}
         """, direct.loc[direct["pat_publn_id"].isin(ep["pat_publn_id"]), "cited_pat_publn_id"],
-           "Reading second-level citations", batch_size=settings["citation_batch_size"])
+           "Reading second-level citations", batch_size=sql["citation_batch_size"])
         families = set(ep["docdb_family_id"]) | set(direct["cited_family_id"]) | set(indirect["indirect_family_id"])
         texts = choose_family_texts(connection, schema, families, ep["appln_id"])
         population, easy, hard = prepare_matches(ep, direct, indirect, texts["docdb_family_id"])
@@ -285,7 +286,7 @@ if __name__ == "__main__":
     # Exclusions are applied while sampling, so all eligible options stay in the file.
     data = {"format": CANDIDATE_FORMAT, "queries": queries, "easy": easy, "documents": documents,
             "excluded": excluded, "patstat_schema": schema}
-    output = settings["candidates_file"]
+    output = config["directories"]["candidates_file"]
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(output.name + ".tmp")
     pd.to_pickle(data, temporary)

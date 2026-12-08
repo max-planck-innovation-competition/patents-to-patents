@@ -10,16 +10,14 @@ CANDIDATE_FORMAT = 2
 
 
 def load_settings(path=CONFIG_PATH):
-    """Read the [data] and [testset] settings, resolving relative paths from the project root."""
+    """Read config.toml, resolving the [directories] paths from the project root."""
     with open(path, "rb") as file:
         settings = tomllib.load(file)
-    data, testset = settings["data"], settings["testset"]
-    data["candidates_file"] = BASE_PATH / data["candidates_file"]
-    testset["test_file"] = BASE_PATH / testset["test_file"]
+    settings["directories"] = {key: BASE_PATH / value for key, value in settings["directories"].items()}
     return settings
 
 
 if __name__ == "__main__":
-    # The Makefile reads paths this way, e.g. python config.py testset.test_file
+    # The Makefile reads paths this way, e.g. python config.py directories.target_file
     section, key = sys.argv[1].split(".")
     print(Path(load_settings()[section][key]).as_posix())

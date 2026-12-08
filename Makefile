@@ -6,9 +6,9 @@ DATA_DIR := $(BASE_PATH)/data
 PRETRAINED_DIR := $(BASE_PATH)/pretrained_models
 LOG_DIR := $(BASE_PATH)/logs/test_model
 # Data settings come only from config.toml; command-line values are ignored.
-override MEGA_FILE := $(shell "$(PYTHON)" config.py data.candidates_file)
+override MEGA_FILE := $(shell "$(PYTHON)" config.py directories.candidates_file)
 MODEL ?= specter
-override TEST_PATH := $(shell "$(PYTHON)" config.py testset.test_file)
+override TEST_PATH := $(shell "$(PYTHON)" config.py directories.target_file)
 
 include models.mk
 
