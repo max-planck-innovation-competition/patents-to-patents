@@ -1,5 +1,5 @@
 [data]
-patstat_schema = "patstat_s26"
+patstat_schema = "patstat_a26"
 candidates_file = "data/patent_candidates.pkl"
 year_min = 1985
 year_max = 2025
