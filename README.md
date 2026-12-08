@@ -37,8 +37,8 @@ python _02_sample_test_patents.py    # local, pandas only: sample the test cases
 
 | File | Content |
 | --- | --- |
-| `data/patent_candidates.pkl` | All eligible queries with their positive and hard-negative choices, a shared easy-negative table, the texts, and the excluded families |
-| `data/split_test.jsonl` | **Test data**: one line per query with `query`, `pos`, `neg`, each item having `docdb_family_id`, `publication_number`, `title`, `abstract` |
+| `data/candidates.pkl` | All eligible queries with their positive and hard-negative choices, a shared easy-negative table, the texts, and the excluded families |
+| `data/patents_to_patents.jsonl` | **Test data**: one line per query with `query`, `pos`, `neg`, each item having `docdb_family_id`, `publication_number`, `title`, `abstract` |
 
 The first script needs the database and is a full rebuild each time; it replaces its output only when it succeeds. The second needs neither `.env` nor a database, so changing `query_count` or `seed` only requires rerunning it (`make sample-data`). Rebuild the candidate file after changing anything in `[data]`, including the PaECTER exclusion settings.
 
@@ -127,7 +127,7 @@ Upload the test data to MPCDF (the folder does not exist after cloning, so creat
 export USERNAME=your_username
 scp -C -o MACs=hmac-sha2-512 \
     -o ProxyJump=${USERNAME}@gate1.mpcdf.mpg.de \
-    ./data/split_test.jsonl \
+    ./data/patents_to_patents.jsonl \
     ${USERNAME}@raven.mpcdf.mpg.de:~/PROJECTS/patents-to-patents/data/
 ```
 
@@ -144,7 +144,7 @@ source .venv/bin/activate
 Then submit the jobs. `PYTHON` is passed to the SLURM jobs, so give the environment's Python by its absolute path; no container is needed:
 
 ```sh
-make submit-patent PYTHON="$PWD/.venv/bin/python"   # one SLURM job for BM25 (CPU) and one per model (CLS and mean pooling, GPU)
+make test PYTHON="$PWD/.venv/bin/python"   # one SLURM job for BM25 (CPU) and one per model (CLS and mean pooling, GPU)
 ```
 
 Check the status regularly, and generate the tables once all jobs are done:
@@ -157,7 +157,7 @@ make tables
 
 Job logs are in `logs/test_model/`. Each job receives the test-file path when it is submitted, so editing `config.toml` afterwards does not affect queued jobs. Adjust the SLURM resources in `jobs/test_model.sh` and `jobs/test_bm25.sh` if needed.
 
-Without SLURM, `make test-patent` runs BM25 and all models one after another on the local machine (Make needs a Bash shell, e.g. Git Bash on Windows).
+Without SLURM, `make benchmark` runs BM25 and all models one after another on the local machine (Make needs a Bash shell, e.g. Git Bash on Windows).
 
 ### Results
 
@@ -165,7 +165,7 @@ Without SLURM, `make test-patent` runs BM25 and all models one after another on 
 | --- | --- |
 | `output/ranking/{cls,mean,bm25}/` | Per model: aggregate scores (`..._results.csv`) and per-query scores (`..._whole_sample_results.csv`) |
 | `output/table/benchmark_results_table.tex` | LaTeX table, CLS and mean pooling (without BM25) |
-| `output/table/benchmark_results_table_patent.csv` | Same table as CSV |
+| `output/table/benchmark_results_table.csv` | Same table as CSV |
 
 Result files are named by model only, so a new run replaces the previous results. The committed results are the published numbers.
 

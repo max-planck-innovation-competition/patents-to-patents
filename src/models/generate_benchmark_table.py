@@ -1,4 +1,3 @@
-import argparse
 from pathlib import Path
 
 import pandas as pd
@@ -77,7 +76,7 @@ def scale_percentage_metrics(results):
     return results
 
 
-def generate_csv_table(results_df, output_dir, test_data_type):
+def generate_csv_table(results_df, output_dir):
     huggingface_ids = get_model_huggingface_ids()
     hf_df = pd.DataFrame.from_dict(
         huggingface_ids,
@@ -104,7 +103,7 @@ def generate_csv_table(results_df, output_dir, test_data_type):
 
     results_df = results_df[csv_columns]
     results_df.to_csv(
-        output_dir / f"benchmark_results_table_{test_data_type}.csv",
+        output_dir / "benchmark_results_table.csv",
         index=False,
     )
 
@@ -166,16 +165,6 @@ def generate_latex_table(results_df):
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    # This repo has one patent testset; there is no SciRepEval average.
-    parser.add_argument(
-        "--test-data-type",
-        choices=("patent",),
-        default="patent",
-    )
-    args = parser.parse_args()
-    test_data_type = args.test_data_type
-
     input_dir = (
         Path(config.Config.OUTPUT_PATH)
         / "ranking"
@@ -205,7 +194,7 @@ def main():
     )
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    generate_csv_table(results, output_dir, test_data_type)
+    generate_csv_table(results, output_dir)
     latex = generate_latex_table(results)
 
     output_file = output_dir / "benchmark_results_table.tex"

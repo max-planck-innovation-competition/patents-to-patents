@@ -6,12 +6,9 @@
 
 set -euo pipefail
 
-TEST_DATA_TYPE=$1
-TEST_DATA_PATH=$2
-PYTHON=$3
+TEST_DATA_PATH=$1
+PYTHON=$2
 
 cd "$SLURM_SUBMIT_DIR"
 
-srun "$PYTHON" -m src.main test-bm25 \
-    --test-data-type "$TEST_DATA_TYPE" \
-    --test-dataset-path "$TEST_DATA_PATH"
+srun "$PYTHON" -m src.main test-bm25 --test-dataset-path "$TEST_DATA_PATH"

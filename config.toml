@@ -1,6 +1,6 @@
 [data]
 patstat_schema = "patstat_a26"
-candidates_file = "data/patent_candidates.pkl"
+candidates_file = "data/candidates.pkl"
 year_min = 1985
 year_max = 2025
 pool_seed = 42
@@ -24,4 +24,4 @@ exclude_files = [
 [testset]
 query_count = 5000
 seed = 42
-test_file = "data/split_test.jsonl"
+test_file = "data/patents_to_patents.jsonl"

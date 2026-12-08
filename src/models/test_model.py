@@ -1,4 +1,4 @@
-"""Encode patent titles and abstracts for citation ranking."""
+"""Encode titles and abstracts for citation ranking."""
 import os
 import logging
 from src import config
@@ -57,7 +57,6 @@ def load_test_data(dataset_path: str, sep_token: str = ' [SEP] ', q_text: str = 
 
 def test_model_with_ranking(model_path: str,
                             test_dataset_path: str,
-                            test_data_type: str,
                             pooling_mode: str = 'cls',
                             q_text: str = None,
                             doc_text: str = None,

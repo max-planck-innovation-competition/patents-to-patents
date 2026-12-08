@@ -8,7 +8,6 @@ LOG_DIR := $(BASE_PATH)/logs/test_model
 # Data settings come only from config.toml; command-line values are ignored.
 override MEGA_FILE := $(shell "$(PYTHON)" config.py data.candidates_file)
 MODEL ?= specter
-DATASET := patent
 override TEST_PATH := $(shell "$(PYTHON)" config.py testset.test_file)
 
 include models.mk
@@ -16,14 +15,13 @@ include models.mk
 # Build once on the PATSTAT machine; sampling afterward is entirely local.
 .PHONY: help prepare-data build-candidates check-candidates sample-data \
 	generate-makefile-models download-model download-pretrained-models \
-	check-data check-models test-bm25 test-dataset test-patent \
-	submit-dataset submit-patent table tables
+	check-data check-models test-bm25 benchmark test table tables
 
 help:
 	@echo "make build-candidates                Build the candidate .pkl using PATSTAT"
 	@echo "make sample-data                     Sample JSONL locally from the .pkl"
-	@echo "make prepare-data                   Run both stages, including a fresh build"
-	@echo "make test-patent                     Benchmark the sampled JSONL"
+	@echo "make prepare-data                    Run both stages, including a fresh build"
+	@echo "make benchmark                       Benchmark the sampled JSONL"
 
 prepare-data: build-candidates
 	$(MAKE) sample-data
@@ -68,41 +66,33 @@ check-models:
 	done
 
 test-bm25: check-data
-	"$(PYTHON)" -m src.main test-bm25 \
-		--test-data-type "$(DATASET)" --test-dataset-path "$(TEST_PATH)"
+	"$(PYTHON)" -m src.main test-bm25 --test-dataset-path "$(TEST_PATH)"
 
-test-dataset: check-data check-models
+benchmark: check-data check-models
 	@$(MAKE) test-bm25
 	@set -e; for model in $(MODELS); do \
 		for pooling in cls mean; do \
 			"$(PYTHON)" -m src.main test-ranking \
 				--test-model-path "$(PRETRAINED_DIR)/$$model" \
-				--test-data-type "$(DATASET)" \
 				--test-dataset-path "$(TEST_PATH)" \
 				--pooling "$$pooling"; \
 		done; \
 	done
 
-test-patent:
-	@$(MAKE) test-dataset
-
 # Slurm alternative: one CPU job for BM25, one GPU job per transformer model.
-submit-dataset: check-data check-models
+test: check-data check-models
 	@command -v sbatch >/dev/null || { echo "sbatch is not available"; exit 1; }
 	@mkdir -p "$(LOG_DIR)"
-	sbatch --job-name="test-bm25-$(DATASET)" \
-		--output="$(LOG_DIR)/test-bm25-$(DATASET)_%j.out" \
-		jobs/test_bm25.sh "$(DATASET)" "$(TEST_PATH)" "$(PYTHON)"
+	sbatch --job-name="test-bm25" \
+		--output="$(LOG_DIR)/test-bm25_%j.out" \
+		jobs/test_bm25.sh "$(TEST_PATH)" "$(PYTHON)"
 	@set -e; for model in $(MODELS); do \
-		sbatch --job-name="test-$$model-$(DATASET)" \
-			--output="$(LOG_DIR)/test-$$model-$(DATASET)_%j.out" \
-			jobs/test_model.sh "$$model" "$(DATASET)" "$(TEST_PATH)" "$(PYTHON)"; \
+		sbatch --job-name="test-$$model" \
+			--output="$(LOG_DIR)/test-$${model}_%j.out" \
+			jobs/test_model.sh "$$model" "$(TEST_PATH)" "$(PYTHON)"; \
 	done
 
-submit-patent:
-	@$(MAKE) submit-dataset
-
 table:
-	"$(PYTHON)" -m src.models.generate_benchmark_table --test-data-type "$(DATASET)"
+	"$(PYTHON)" -m src.models.generate_benchmark_table
 
 tables: table

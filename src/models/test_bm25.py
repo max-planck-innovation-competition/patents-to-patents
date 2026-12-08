@@ -79,12 +79,10 @@ def test_ranking_per_test_case(test_data: dict) -> dict:
     return result
 
 
-def test(test_data_path: str,
-         test_data_type: str):
+def test(test_data_path: str):
     """
     Test the BM25 model on the test data
     :param test_data_path: the path to the test data
-           test_data_type: patent dataset output name
     :return: None
     """
     OUTPUT_PATH: str = f"{config.Config.OUTPUT_PATH}/ranking/bm25/"
