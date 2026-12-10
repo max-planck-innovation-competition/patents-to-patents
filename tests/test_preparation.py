@@ -119,22 +119,19 @@ class PreparationTests(unittest.TestCase):
         def read_publications(connection, query, keys, label="", **kwargs):
             requested.append(set(keys))
             self.assertIn("COLLATE utf8mb4_unicode_ci", query)
-            # Two members of family 7 and one of family 9; US0000000A is not in PATSTAT;
-            # PATSTAT holds EP0227108A2 without its leading zero.
+            # Two members of family 7 and one of family 9; US0000000A is not in PATSTAT.
             return pd.DataFrame([("EP", "1512883", "A1", 7), ("GB", "986327", "A", 7),
-                                 ("DE", "102004043205", "A1", 9), ("EP", "227108", "A2", 11)],
+                                 ("DE", "102004043205", "A1", 9)],
                                 columns=["auth", "nr", "kind", "docdb_family_id"])
 
-        numbers = {"EP1512883A1", "GB986327A", "DE102004043205A1", "US0000000A", "EP0227108A2",
-                   "not a number"}
+        numbers = {"EP1512883A1", "GB986327A", "DE102004043205A1", "US0000000A", "not a number"}
         with patch.object(builder, "read_for_publications", side_effect=read_publications), \
                 patch("sys.stdout"):
             families = builder.get_excluded_families(object(), "test", numbers)
             self.assertEqual(builder.get_excluded_families(object(), "test", set()), [])
-        self.assertEqual(families, [7, 9, 11])
+        self.assertEqual(families, [7, 9])
         self.assertEqual(requested, [{("EP", "1512883", "A1"), ("GB", "986327", "A"),
-                                      ("DE", "102004043205", "A1"), ("US", "0000000", "A"),
-                                      ("EP", "0227108", "A2"), ("EP", "227108", "A2")}])
+                                      ("DE", "102004043205", "A1"), ("US", "0000000", "A")}])
         empty = pd.DataFrame(columns=["auth", "nr", "kind", "docdb_family_id"])
         with patch.object(builder, "read_for_publications", return_value=empty), patch("sys.stdout"):
             with self.assertRaisesRegex(ValueError, "None of the excluded"):

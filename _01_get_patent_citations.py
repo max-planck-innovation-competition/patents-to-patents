@@ -165,11 +165,7 @@ def get_excluded_families(connection, schema, numbers):
     if not numbers:
         print("No training/validation exclusions supplied; this is not a verified held-out testset.")
         return []
-    parsed = [match.groups() for match in map(PUBLICATION_NUMBER.fullmatch, numbers) if match]
-    # Our MySQL import of PATSTAT lost the leading zeros of some numbers (EP227108A2 next to
-    # EP0227108B1; the EPO's raw files have 0227108), so try both spellings.
-    spellings = lambda auth, nr, kind: {(auth, nr, kind), (auth, nr.lstrip("0") or nr, kind)}
-    keys = {key for number in parsed for key in spellings(*number)}
+    keys = {match.groups() for match in map(PUBLICATION_NUMBER.fullmatch, numbers) if match}
     # The TLS211 columns' own collation: avoids a collation mix and keeps their index usable.
     found = read_for_publications(connection, f"""
         SELECT r.auth, r.nr, r.kind, a.docdb_family_id
@@ -179,8 +175,7 @@ def get_excluded_families(connection, schema, numbers):
         JOIN {schema}.tls201_appln a ON a.appln_id=p.appln_id
     """, keys, "Reading families of excluded publications", batch_size=50000)
     families = sorted({int(value) for value in found["docdb_family_id"]})
-    found_keys = set(found[["auth", "nr", "kind"]].itertuples(index=False, name=None))
-    matched = sum(bool(spellings(*number) & found_keys) for number in parsed)
+    matched = len(keys & set(found[["auth", "nr", "kind"]].itertuples(index=False, name=None)))
     print(f"Excluding {len(families):,} families of {matched:,}/{len(numbers):,} training/validation "
           "publication numbers found in PATSTAT", flush=True)
     if not families:
