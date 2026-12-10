@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from config import CANDIDATE_FORMAT, CONFIG_PATH, load_settings
+from config import CONFIG_PATH, load_settings
 
 
 def text_key(title, abstract):
@@ -86,9 +86,6 @@ if __name__ == "__main__":
     if test_file.resolve() == candidates_file.resolve():
         raise ValueError("config.toml: target_file must differ from candidates_file")
     data = pd.read_pickle(candidates_file)
-    if not isinstance(data, dict) or data.get("format") != CANDIDATE_FORMAT:
-        raise ValueError(f"{candidates_file} was built by an older version of the builder. "
-                         "Run make build-candidates again.")
     if not data["excluded"]:
         print("No training/validation exclusions supplied; this is not a verified held-out testset.")
     samples = sample_test_patents(data, settings["n_queries"], settings["seed"], data["excluded"])

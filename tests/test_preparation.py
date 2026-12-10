@@ -54,7 +54,7 @@ def fixture(return_inputs=False):
         [(family, f"EP{family:07d}A1", f"Title {family}", f"Abstract {family}") for family in sorted(USABLE)],
         columns=["docdb_family_id", "publication_number", "title", "abstract"]).set_index("docdb_family_id")
     queries = builder.make_queries(population, easy, hard, cpc, documents)
-    return {"format": builder.CANDIDATE_FORMAT, "queries": queries, "easy": easy, "documents": documents,
+    return {"queries": queries, "easy": easy, "documents": documents,
             "excluded": [], "patstat_schema": "test"}
 
 

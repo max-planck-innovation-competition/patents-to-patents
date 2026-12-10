@@ -8,7 +8,7 @@ from dotenv import dotenv_values
 from huggingface_hub import hf_hub_download
 from sqlalchemy import URL, create_engine
 
-from config import BASE_PATH, CANDIDATE_FORMAT, CONFIG_PATH, load_settings
+from config import BASE_PATH, CONFIG_PATH, load_settings
 from dbutil import read_for_ids, read_for_publications, read_sql
 
 ARTIFICIAL = 900_000_000
@@ -284,7 +284,7 @@ if __name__ == "__main__":
     easy["earliest_publn_year"] = easy["earliest_publn_year"].astype("int16")
     easy["cpc"] = easy["cpc"].astype("category")
     # Exclusions are applied while sampling, so all eligible options stay in the file.
-    data = {"format": CANDIDATE_FORMAT, "queries": queries, "easy": easy, "documents": documents,
+    data = {"queries": queries, "easy": easy, "documents": documents,
             "excluded": excluded, "patstat_schema": schema}
     output = config["directories"]["candidates_file"]
     output.parent.mkdir(parents=True, exist_ok=True)

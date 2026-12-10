@@ -6,7 +6,6 @@ from pathlib import Path
 
 BASE_PATH = Path(__file__).resolve().parent
 CONFIG_PATH = BASE_PATH / "config.toml"
-CANDIDATE_FORMAT = 2
 
 
 def load_settings(path=CONFIG_PATH):
